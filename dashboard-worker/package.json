@@ -1,0 +1,11 @@
+{
+  "name": "flashsentinel-dashboard-worker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "deploy": "npx --yes wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250301.0"
+  }
+}

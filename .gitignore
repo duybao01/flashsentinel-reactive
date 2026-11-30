@@ -1,0 +1,10 @@
+node_modules/
+artifacts/
+out/
+cache/
+.env
+.env.*
+!.env.example
+wallet-testnet.json
+dashboard-worker/.wrangler/
+dashboard-worker/node_modules/
