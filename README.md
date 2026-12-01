@@ -3,6 +3,7 @@
 > **Reactive Omni Buildathon Submission · Track: _Every Second Counts_**
 >
 > **Live Telemetry & Pre-Audit Portal:** https://flashsentinel.tranduybaocloud2026.workers.dev
+> **2-Minute 19-Second Demo Video:** https://youtu.be/9ST2IjDw1gQ
 
 ---
 
