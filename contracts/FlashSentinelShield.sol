@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.24;
+pragma solidity ^0.8.29;
 
-import "../lib/reactive-lib/src/abstract-base/AbstractCallback.sol";
+import { IPayable } from "@reactive/src/interfaces/IPayable.sol";
+import { AbstractCallback } from "@reactive/src/base/AbstractCallback.sol";
 
 interface IMonitoredVault {
     function lastThreatEventTimestamp() external view returns (uint64);
@@ -27,10 +28,11 @@ interface IFlashSentinelRegistry {
 }
 
 /// @title FlashSentinelShield
-/// @notice Base Sepolia destination callback contract inheriting official `AbstractCallback`.
-///         Authenticates Reactive Callback Proxy + RVM ID, enforces timestamp-based cooldowns
-///         (Base Sepolia ~200ms blocks -> strictly `block.timestamp`, never `block.number`),
-///         freezes & evacuates the compromised vault atomically, and logs verifiable on-chain latency.
+/// @notice Base Sepolia destination callback contract inheriting official 2026 Reactive Omni
+///         `AbstractCallback`. Authenticates BOTH the Base Sepolia Callback Proxy (`onlyServiceProvider`)
+///         AND the exact deployed `FlashSentinelReactive` contract (`onlyCallbackSender`), enforces
+///         strictly `block.timestamp`-based cooldowns (Base Sepolia ~200ms block rule), atomically
+///         freezes & evacuates compromised vaults to `SafeHarbor`, and logs tamper-proof latency on-chain.
 contract FlashSentinelShield is AbstractCallback {
     uint8 public constant THREAT_PROXY_UPGRADE = 1;
     uint8 public constant THREAT_ADMIN_TAKEOVER = 2;
@@ -79,37 +81,41 @@ contract FlashSentinelShield is AbstractCallback {
         _;
     }
 
-    /// @param callbackProxy Base Sepolia Callback Proxy (`0x476F44b11F5C942c58f4c8E3d0300E5710743585`)
-    /// @param registryAddress Deployed FlashSentinelRegistry address on Base Sepolia
-    /// @param initialCooldownSeconds Minimum seconds between mitigations per vault (timestamp-based)
+    /// @param callbackProxy_ Base Sepolia Callback Proxy (`0x476F44b11F5C942c58f4c8E3d0300E5710743585`)
+    /// @param reactiveSender_ Exact deployed `FlashSentinelReactive` address on Reactive Lasna Omni
+    /// @param registryAddress_ Deployed `FlashSentinelRegistry` address on Base Sepolia
+    /// @param initialCooldownSeconds_ Minimum seconds between mitigations per vault (`block.timestamp`)
     constructor(
-        address callbackProxy,
-        address registryAddress,
-        uint64 initialCooldownSeconds
-    ) AbstractCallback(callbackProxy) payable {
-        require(callbackProxy != address(0), "ZERO_CALLBACK_PROXY");
-        require(registryAddress != address(0), "ZERO_REGISTRY");
+        IPayable callbackProxy_,
+        address reactiveSender_,
+        address registryAddress_,
+        uint64 initialCooldownSeconds_
+    ) payable AbstractCallback(callbackProxy_, reactiveSender_) {
+        require(address(callbackProxy_) != address(0), "ZERO_CALLBACK_PROXY");
+        require(reactiveSender_ != address(0), "ZERO_REACTIVE_SENDER");
+        require(registryAddress_ != address(0), "ZERO_REGISTRY");
         owner = msg.sender;
-        registry = IFlashSentinelRegistry(registryAddress);
-        cooldownSeconds = initialCooldownSeconds;
+        registry = IFlashSentinelRegistry(registryAddress_);
+        cooldownSeconds = initialCooldownSeconds_;
     }
 
-    /// @notice Executes autonomous freeze + fund evacuation upon Reactive Network callback.
-    /// @dev First argument `rvmId` is injected by Reactive Network and verified via `rvmIdOnly(rvmId)`.
+    /// @notice Executes autonomous freeze + fund evacuation upon Reactive Omni callback delivery.
+    /// @dev Reactive Omni overwrites the first 160 bits (`reactiveSender_`) with the requesting
+    ///      reactive contract's address, verified by `onlyCallbackSender(reactiveSender_)`.
     function executeMitigation(
-        address rvmId,
+        address reactiveSender_,
         bytes32 incidentId,
         address vault,
         uint8 threatType,
         uint8 threatScore,
         uint64 reactiveTimestamp,
         bytes32 evidenceHash
-    ) external authorizedSenderOnly rvmIdOnly(rvmId) {
+    ) external onlyServiceProvider onlyCallbackSender(reactiveSender_) {
         (address safeHarbor, uint64 nowTs) = _validateAndMarkIncident(vault, incidentId);
         uint64 originTs = IMonitoredVault(vault).lastThreatEventTimestamp();
 
-        // Execute atomic freeze + evacuation directly from vault to SafeHarbor
-        // Shield's own balance remains strictly reserved for Reactive Callback Proxy gas reimbursement
+        // Execute atomic freeze + evacuation directly from vault to SafeHarbor.
+        // Shield's own ETH balance remains strictly reserved for Callback Proxy gas reimbursement.
         uint256 evacuatedWei = IMonitoredVault(vault).emergencyFreezeAndEvacuate(
             payable(safeHarbor),
             incidentId
@@ -174,11 +180,6 @@ contract FlashSentinelShield is AbstractCallback {
         uint64 old = cooldownSeconds;
         cooldownSeconds = newCooldownSeconds;
         emit CooldownUpdated(old, newCooldownSeconds);
-    }
-
-    function setRvmId(address newRvmId) external onlyOwner {
-        require(newRvmId != address(0), "ZERO_RVM_ID");
-        rvm_id = newRvmId;
     }
 
     function getIncidentCount() external view returns (uint256) {

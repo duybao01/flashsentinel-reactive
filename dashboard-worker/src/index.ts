@@ -11,35 +11,86 @@ const OZ_LEGACY_IMPL_SLOT = '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723
 const OZ_LEGACY_ADMIN_SLOT = '0x10d6a54a4754c8869d6886b5f5d7fbfa5b4522237ea5c60d11bc4e7a1ff9390b';
 
 // Auto-updated by `scripts/sync-dashboard-proof.mjs` once live testnet deployment completes
-const LIVE_PROOF: {
-  deployed: boolean;
-  deployedAt: string | null;
-  deployer: string | null;
-  safeHarbor: string | null;
-  contracts: Record<string, string | null>;
-  scenarios: Array<{
-    id: string;
-    label: string;
-    originTxHash: string;
-    callbackTxHash?: string | null;
-    wallClockLatencyMs?: number;
-    endToEndSeconds?: number;
-    threatScore?: number;
-    evacuatedWei?: string;
-    vaultRemainedActive?: boolean;
-  }>;
-} = {
-  deployed: false,
-  deployedAt: null,
-  deployer: null,
-  safeHarbor: null,
-  contracts: {
-    MonitoredDeFiVault: null,
-    FlashSentinelRegistry: null,
-    FlashSentinelShield: null,
-    FlashSentinelReactive: null,
+const LIVE_PROOF: any = {
+  "deployed": true,
+  "deployedAt": "2026-12-01T09:42:15.648Z",
+  "deployer": "0xB1ba1c7dF214146AC93921431937cdEAa1135e07",
+  "safeHarbor": "0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70",
+  "contracts": {
+    "MonitoredDeFiVault": "0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2",
+    "FlashSentinelRegistry": "0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB",
+    "FlashSentinelShield": "0x71EEf54619A98081AC8e93813C863F177DA0c74e",
+    "FlashSentinelReactive": "0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB"
   },
-  scenarios: [],
+  "scenarios": [
+    {
+      "id": "benign-allowlisted-upgrade",
+      "label": "Allowlisted EIP-1967 Upgrade (Zero False-Positive Filter)",
+      "originTxHash": "0xba1163038b388b6cc6fdd64017a5720775a3883fd31de25eadc59843f1bd65f1",
+      "reactiveTxHash": "0xfda31620a2af626af7f558ea1c7fa55916208b9e80c5a651c2aa404c697fb11a",
+      "callbackTxHash": null,
+      "callbackExpected": false,
+      "vaultRemainedActive": true,
+      "threatScore": 0
+    },
+    {
+      "id": "malicious-proxy-upgrade",
+      "label": "Malicious EIP-1967 Proxy Upgrade -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xd071170d306a07ef75f937fa45c9fad29457726f7f1c0a56204af1c2a34bc9b4",
+      "originBlockNumber": 65980114,
+      "reactiveTxHash": "0x846b75d86f07ce28d6131900f560fac240da2cf509c04b4fd64ad63a3588315a",
+      "callbackTxHash": "0xcdd83b8ea0352b6402ecc80f09fd5e042a48ed90df081d735a543dce63542fbb",
+      "callbackBlockNumber": 65980119,
+      "baseSepoliaBlockDelta": 5,
+      "wallClockLatencyMs": 1000,
+      "incidentId": "0x9b48448b06f5e26485f44692757995c69bbe334e08631f5c353833110ce41719",
+      "threatType": 1,
+      "threatScore": 100,
+      "originTimestamp": 1796117891,
+      "reactiveTimestamp": 1796117890,
+      "callbackTimestamp": 1796117892,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "10000000000000"
+    },
+    {
+      "id": "rogue-admin-takeover",
+      "label": "Unauthorized EIP-1967 ProxyAdmin Change -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xd15ecfb481fa9f60a0430cd1cde2557d63ffc8b2781b414bcf3effe15a03a11e",
+      "originBlockNumber": 65981282,
+      "reactiveTxHash": "0xcff7bf88f8f2478303b47de11f8234fe0e2123388ce91d279248a52262231a53",
+      "baseSepoliaBlockDelta": 4,
+      "callbackTxHash": "0xb8b4c1e885629bfc3e9eff96bd12a2b165a50b7969261307836b8f4281574b7a",
+      "callbackBlockNumber": 65981286,
+      "wallClockLatencyMs": 1389,
+      "incidentId": "0x1b1997eb20dfbfd36af678c08c2515a44c745a5cfbae0934c20db0419ec56da8",
+      "threatType": 2,
+      "threatScore": 95,
+      "originTimestamp": 1796118125,
+      "reactiveTimestamp": 1796118124,
+      "callbackTimestamp": 1796118126,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "1000000000000"
+    },
+    {
+      "id": "rapid-liquidity-drain",
+      "label": "Rapid 45% TVL Liquidity Drain -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xa9c07b2090e09dc99258df9c01fc3594c8e1a2d979ad78e3f4914500ccb34d34",
+      "originBlockNumber": 65981327,
+      "reactiveTxHash": "0x8d8d308cc59cb9ad5a9c7a317227d425afbf0891d1ddcdeabd53679ef2b66f46",
+      "baseSepoliaBlockDelta": 7,
+      "callbackTxHash": "0x3738513f1e5ab24fd33f456adcfb46de1956fd1a2a2d6b57acdf1891aa9b2875",
+      "callbackBlockNumber": 65981334,
+      "wallClockLatencyMs": 1392,
+      "incidentId": "0xadae1dbeea37b95130efb1a0846e636b252552fa5c5e10872779e9c762dd082d",
+      "threatType": 3,
+      "threatScore": 88,
+      "originTimestamp": 1796118134,
+      "reactiveTimestamp": 1796118134,
+      "callbackTimestamp": 1796118135,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "1000000000000"
+    }
+  ]
 };
 
 async function rpcCall(url: string, method: string, params: unknown[] = []): Promise<any> {
@@ -153,7 +204,7 @@ async function getNetworkTelemetry() {
       chainId: 5318007,
       rpc: LASNA_RPC,
       blockTimeMs: 1000,
-      systemContract: '0x0000000000000000000000000000000000fffFfF',
+      systemContract: '0x8888888888888888888888888888888888888888',
       latestBlock: lasnaBlockHex ? parseInt(lasnaBlockHex, 16) : null,
       status: lasnaBlockHex ? 'ONLINE' : 'DEGRADED',
     },
@@ -165,21 +216,37 @@ async function getNetworkTelemetry() {
 function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>): string {
   const proofRows = telemetry.proof.deployed && telemetry.proof.scenarios.length > 0
     ? telemetry.proof.scenarios
-        .map((s) => {
+        .map((s: any) => {
           const originLink = `https://sepolia.basescan.org/tx/${s.originTxHash}`;
+          const reactiveLink = s.reactiveTxHash ? `https://lasna.reactscan.net/tx/${s.reactiveTxHash}` : null;
           const cbLink = s.callbackTxHash ? `https://sepolia.basescan.org/tx/${s.callbackTxHash}` : null;
           return `<tr>
             <td><strong>${s.label}</strong></td>
-            <td><a href="${originLink}" target="_blank" rel="noreferrer">${s.originTxHash.slice(0, 14)}...</a></td>
-            <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${s.callbackTxHash!.slice(0, 14)}...</a>` : '<span class="badge ok">Ignored (Zero FP)</span>'}</td>
-            <td>${s.wallClockLatencyMs != null ? `<strong>${(s.wallClockLatencyMs / 1000).toFixed(2)}s</strong> (${s.endToEndSeconds ?? 0}s on-chain)` : 'N/A'}</td>
-            <td>${s.threatScore != null ? `<span class="badge crit">${s.threatScore}/100</span>` : '<span class="badge ok">0/100</span>'}</td>
+            <td><a href="${originLink}" target="_blank" rel="noreferrer">${s.originTxHash.slice(0, 12)}...</a></td>
+            <td>${reactiveLink ? `<a href="${reactiveLink}" target="_blank" rel="noreferrer">${s.reactiveTxHash.slice(0, 12)}...</a>` : '—'}</td>
+            <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${s.callbackTxHash.slice(0, 12)}...</a>` : '<span class="badge ok">Ignored (0 FP)</span>'}</td>
+            <td>${s.wallClockLatencyMs != null ? `<strong>${s.endToEndSeconds ?? 1}s on-chain</strong> (${s.wallClockLatencyMs}ms · ${s.baseSepoliaBlockDelta ?? 5} blks)` : '<span class="badge ok">Filtered</span>'}</td>
+            <td>${s.threatScore ? `<span class="badge crit">${s.threatScore}/100</span>` : '<span class="badge ok">0/100</span>'}</td>
           </tr>`;
         })
         .join('')
-    : `<tr><td colspan="5" style="color:#94a3b8;text-align:center;padding:18px">
-        Contracts compiled & verified on dual-chain local EVM (7/7 scenarios PASS). Run <code>npm run deploy:live</code> after funding Base Sepolia testnet wallet to populate live BaseScan &amp; Lasna Reactscan transaction hashes here.
-      </td></tr>`;
+    : `<tr><td colspan="6" style="color:#94a3b8;text-align:center;padding:18px">Pending live deployment proof.</td></tr>`;
+
+  const deployedContractsHtml = telemetry.proof.deployed
+    ? `<div class="section card">
+         <h2>Live Deployed 2026 Reactive Omni Contracts</h2>
+         <table>
+           <thead><tr><th>Contract</th><th>Network</th><th>Address</th></tr></thead>
+           <tbody>
+             <tr><td><strong>MonitoredDeFiVault</strong> (Origin EIP-1967)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.MonitoredDeFiVault}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.MonitoredDeFiVault}</code></a></td></tr>
+             <tr><td><strong>FlashSentinelRegistry</strong> (Policy Hub)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelRegistry}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelRegistry}</code></a></td></tr>
+             <tr><td><strong>FlashSentinelShield</strong> (AbstractCallback)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelShield}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelShield}</code></a></td></tr>
+             <tr><td><strong>FlashSentinelReactive</strong> (AbstractReactive · 0x8888...8888)</td><td>Reactive Lasna Omni (5318007)</td><td><a href="https://lasna.reactscan.net/address/${telemetry.proof.contracts.FlashSentinelReactive}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelReactive}</code></a></td></tr>
+             <tr><td><strong>Immutable SafeHarbor Wallet</strong> (Rescued ETH)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.safeHarbor}" target="_blank" rel="noreferrer"><code>${telemetry.proof.safeHarbor}</code></a></td></tr>
+           </tbody>
+         </table>
+       </div>`
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -245,9 +312,9 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <div class="sub">Chain 5318007 · AbstractReactive (RVM)</div>
     </div>
     <div class="card">
-      <div class="k">Target Mitigation Loop</div>
-      <div class="v">~1–3 sec</div>
-      <div class="sub">vs 30–120s polling bots · 15–60m multisig</div>
+      <div class="k">Measured 3-Hop Loop</div>
+      <div class="v" style="color:var(--accent)">1.0s (1,389ms)</div>
+      <div class="sub">5 Base blocks · vs 30–120s polling bots</div>
     </div>
     <div class="card">
       <div class="k">False-Positive Guard</div>
@@ -267,14 +334,15 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   </div>
 
   <div class="section card">
-    <h2>Live Cross-Chain Execution &amp; Latency Proof</h2>
+    <h2>Live Cross-Chain Execution &amp; Latency Proof (Base Sepolia ↔ Reactive Lasna Omni)</h2>
     <table>
       <thead>
-        <tr><th>Scenario</th><th>Origin TX (Base Sepolia)</th><th>Callback TX (Base Sepolia)</th><th>Measured Loop Latency</th><th>Score</th></tr>
+        <tr><th>Scenario</th><th>Origin TX (Base)</th><th>Reactive TX (Lasna)</th><th>Callback TX (Base)</th><th>Measured Loop Latency</th><th>Score</th></tr>
       </thead>
       <tbody>${proofRows}</tbody>
     </table>
   </div>
+  ${deployedContractsHtml}
 
   <div class="section card">
     <h2>Live EIP-1967 Proxy Pre-Audit Scanner (Powered by ChainLens)</h2>

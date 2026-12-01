@@ -1,0 +1,92 @@
+{
+  "deployedAt": "2026-12-01T09:42:15.648Z",
+  "network": {
+    "originChain": "Base Sepolia",
+    "originChainId": 84532,
+    "originRpc": "https://sepolia.base.org",
+    "reactiveChain": "Reactive Lasna Omni",
+    "reactiveChainId": 5318007,
+    "reactiveRpc": "https://lasna-rpc.rnk.dev/",
+    "systemContract": "0x8888888888888888888888888888888888888888",
+    "callbackProxy": "0x476F44b11F5C942c58f4c8E3d0300E5710743585"
+  },
+  "deployer": "0xB1ba1c7dF214146AC93921431937cdEAa1135e07",
+  "safeHarbor": "0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70",
+  "totalEvacuatedToSafeHarborWei": "12000000000000",
+  "contracts": {
+    "MonitoredDeFiVault": "0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2",
+    "FlashSentinelRegistry": "0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB",
+    "FlashSentinelShield": "0x71EEf54619A98081AC8e93813C863F177DA0c74e",
+    "FlashSentinelReactive": "0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB"
+  },
+  "reactiveDeployTxHash": "0xdc1a06b892bcd7bca8c688d1f1c6f8f941a255eb574ff2c5bf1a620eb709e739",
+  "scenarios": [
+    {
+      "id": "benign-allowlisted-upgrade",
+      "label": "Allowlisted EIP-1967 Upgrade (Zero False-Positive Filter)",
+      "originTxHash": "0xba1163038b388b6cc6fdd64017a5720775a3883fd31de25eadc59843f1bd65f1",
+      "reactiveTxHash": "0xfda31620a2af626af7f558ea1c7fa55916208b9e80c5a651c2aa404c697fb11a",
+      "callbackTxHash": null,
+      "callbackExpected": false,
+      "vaultRemainedActive": true,
+      "threatScore": 0
+    },
+    {
+      "id": "malicious-proxy-upgrade",
+      "label": "Malicious EIP-1967 Proxy Upgrade -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xd071170d306a07ef75f937fa45c9fad29457726f7f1c0a56204af1c2a34bc9b4",
+      "originBlockNumber": 65980114,
+      "reactiveTxHash": "0x846b75d86f07ce28d6131900f560fac240da2cf509c04b4fd64ad63a3588315a",
+      "callbackTxHash": "0xcdd83b8ea0352b6402ecc80f09fd5e042a48ed90df081d735a543dce63542fbb",
+      "callbackBlockNumber": 65980119,
+      "baseSepoliaBlockDelta": 5,
+      "wallClockLatencyMs": 1000,
+      "incidentId": "0x9b48448b06f5e26485f44692757995c69bbe334e08631f5c353833110ce41719",
+      "threatType": 1,
+      "threatScore": 100,
+      "originTimestamp": 1796117891,
+      "reactiveTimestamp": 1796117890,
+      "callbackTimestamp": 1796117892,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "10000000000000"
+    },
+    {
+      "id": "rogue-admin-takeover",
+      "label": "Unauthorized EIP-1967 ProxyAdmin Change -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xd15ecfb481fa9f60a0430cd1cde2557d63ffc8b2781b414bcf3effe15a03a11e",
+      "originBlockNumber": 65981282,
+      "reactiveTxHash": "0xcff7bf88f8f2478303b47de11f8234fe0e2123388ce91d279248a52262231a53",
+      "baseSepoliaBlockDelta": 4,
+      "callbackTxHash": "0xb8b4c1e885629bfc3e9eff96bd12a2b165a50b7969261307836b8f4281574b7a",
+      "callbackBlockNumber": 65981286,
+      "wallClockLatencyMs": 1389,
+      "incidentId": "0x1b1997eb20dfbfd36af678c08c2515a44c745a5cfbae0934c20db0419ec56da8",
+      "threatType": 2,
+      "threatScore": 95,
+      "originTimestamp": 1796118125,
+      "reactiveTimestamp": 1796118124,
+      "callbackTimestamp": 1796118126,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "1000000000000"
+    },
+    {
+      "id": "rapid-liquidity-drain",
+      "label": "Rapid 45% TVL Liquidity Drain -> Auto-Freeze & Evacuate",
+      "originTxHash": "0xa9c07b2090e09dc99258df9c01fc3594c8e1a2d979ad78e3f4914500ccb34d34",
+      "originBlockNumber": 65981327,
+      "reactiveTxHash": "0x8d8d308cc59cb9ad5a9c7a317227d425afbf0891d1ddcdeabd53679ef2b66f46",
+      "baseSepoliaBlockDelta": 7,
+      "callbackTxHash": "0x3738513f1e5ab24fd33f456adcfb46de1956fd1a2a2d6b57acdf1891aa9b2875",
+      "callbackBlockNumber": 65981334,
+      "wallClockLatencyMs": 1392,
+      "incidentId": "0xadae1dbeea37b95130efb1a0846e636b252552fa5c5e10872779e9c762dd082d",
+      "threatType": 3,
+      "threatScore": 88,
+      "originTimestamp": 1796118134,
+      "reactiveTimestamp": 1796118134,
+      "callbackTimestamp": 1796118135,
+      "endToEndSeconds": 1,
+      "evacuatedWei": "1000000000000"
+    }
+  ]
+}

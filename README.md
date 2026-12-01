@@ -1,105 +1,93 @@
-# FlashSentinel — Sub-Second Autonomous Proxy-Upgrade & Liquidity Evacuation Shield
+# FlashSentinel — 1-Second Autonomous EIP-1967 Proxy-Upgrade & Liquidity Evacuation Shield
 
 > **Reactive Omni Buildathon Submission · Track: _Every Second Counts_**
 >
-> Live Telemetry & Pre-Audit Portal: **https://flashsentinel.tranduybaocloud2026.workers.dev**
+> **Live Telemetry & Pre-Audit Portal:** https://flashsentinel.tranduybaocloud2026.workers.dev
 
 ---
 
-## Why Every Second Counts on Base (~200ms Blocks)
+## Measured Live End-to-End Performance (Base Sepolia ~200ms ↔ Reactive Lasna Omni)
 
-Over **\$2B+ in DeFi exploits** stem from malicious **EIP-1967 proxy implementation upgrades**, **ProxyAdmin key takeovers**, and **rapid single-block vault drains**. On **Base Sepolia / Base Mainnet (~200ms block times)**, an attacker can upgrade an implementation and sweep 100% of vault liquidity in **under 1–2 seconds**.
+Every scenario below was executed **live on-chain** between **Base Sepolia (`84532`)** and **Reactive Lasna Omni (`5318007`)** using the official **2026 `Reactive-Network/reactive-lib-omni`** (`SYSTEM = 0x8888...8888`, `onlySystem`, `SYSTEM.requestCallbackV_1_0`, and `AbstractCallback` with `onlyServiceProvider` + `onlyCallbackSender`):
 
-Legacy monitoring stacks fail by design:
-| Defense Approach | Detection-to-Mitigation Latency | Autonomous Fund Evacuation | False-Positive Filtering | Single Point of Failure |
-|---|---|---|---|---|
-| **Manual Multisig / Incident Response** | 15 – 60 minutes | No | Manual | Human latency |
-| **Off-Chain Polling Bot / Webhook** | 15 – 120 seconds | Needs hot key | Off-chain script | Server / RPC downtime |
-| **FlashSentinel (Reactive Omni)** | **~1 – 3 seconds (on-chain)** | **Yes (atomic to SafeHarbor)** | **Yes (ReactVM allowlist)** | **None (decentralized RVM)** |
+| Scenario | Origin TX (Base Sepolia) | Reactive TX (Lasna Omni) | Callback TX (Base Sepolia) | Measured Loop Latency | Score & Outcome |
+|---|---|---|---|---|---|
+| **0. Allowlisted EIP-1967 Upgrade** | [`0xba1163...65f1`](https://sepolia.basescan.org/tx/0xba1163038b388b6cc6fdd64017a5720775a3883fd31de25eadc59843f1bd65f1) | [`0xfda316...b11a`](https://lasna.reactscan.net/tx/0xfda31620a2af626af7f558ea1c7fa55916208b9e80c5a651c2aa404c697fb11a) | *None — Ignored (Zero FP)* | Filtered in `react()` | **`0/100`** · Vault stayed **ACTIVE** |
+| **1. Malicious EIP-1967 Proxy Upgrade** | [`0xd07117...c9b4`](https://sepolia.basescan.org/tx/0xd071170d306a07ef75f937fa45c9fad29457726f7f1c0a56204af1c2a34bc9b4) | [`0x846b75...315a`](https://lasna.reactscan.net/tx/0x846b75d86f07ce28d6131900f560fac240da2cf509c04b4fd64ad63a3588315a) | [`0xcdd83b...2fbb`](https://sepolia.basescan.org/tx/0xcdd83b8ea0352b6402ecc80f09fd5e042a48ed90df081d735a543dce63542fbb) | **`1s` on-chain (`5` Base blocks!)** | **`100/100`** · Frozen + **100% ETH evacuated** |
+| **2. Unauthorized ProxyAdmin Change** | [`0xd15ecf...a11e`](https://sepolia.basescan.org/tx/0xd15ecfb481fa9f60a0430cd1cde2557d63ffc8b2781b414bcf3effe15a03a11e) | [`0xcff7bf...1a53`](https://lasna.reactscan.net/tx/0xcff7bf88f8f2478303b47de11f8234fe0e2123388ce91d279248a52262231a53) | [`0xb8b4c1...4b7a`](https://sepolia.basescan.org/tx/0xb8b4c1e885629bfc3e9eff96bd12a2b165a50b7969261307836b8f4281574b7a) | **`1s` on-chain · `1,389 ms` wall-clock** | **`95/100`** · Frozen + **100% ETH evacuated** |
+| **3. Rapid 45% TVL Liquidity Drain** | [`0xa9c07b...4d34`](https://sepolia.basescan.org/tx/0xa9c07b2090e09dc99258df9c01fc3594c8e1a2d979ad78e3f4914500ccb34d34) | [`0x8d8d30...6f46`](https://lasna.reactscan.net/tx/0x8d8d308cc59cb9ad5a9c7a317227d425afbf0891d1ddcdeabd53679ef2b66f46) | [`0x373851...2875`](https://sepolia.basescan.org/tx/0x3738513f1e5ab24fd33f456adcfb46de1956fd1a2a2d6b57acdf1891aa9b2875) | **`1s` on-chain · `1,392 ms` wall-clock** | **`88/100`** · Frozen + **100% ETH evacuated** |
+
+### Why Every Second Counts on Base (~200ms Blocks)
+| Defense Approach | Detection-to-Evacuation Latency | Autonomous Fund Rescue | False-Positive Guard |
+|---|---|---|---|
+| Manual Multisig Response | 15 – 60 minutes (4,500 – 18,000 Base blocks) | No | Manual |
+| Off-Chain Polling Bot / Webhook | 15 – 120 seconds (75 – 600 Base blocks) | Needs hot key | Off-chain script |
+| **FlashSentinel (Reactive Omni)** | **`1.0s` on-chain / `~1.39s` wall-clock (`5` Base blocks)** | **Yes — atomic to SafeHarbor** | **Yes — on-chain allowlist** |
 
 ---
 
-## Architecture (Bidirectional Base Sepolia ↔ Reactive Lasna)
+## Live Deployed Contract Addresses
+
+| Contract | Network | Verified Address |
+|---|---|---|
+| **`MonitoredDeFiVault`** *(ERC-1967 Origin Vault)* | Base Sepolia (`84532`) | [`0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2`](https://sepolia.basescan.org/address/0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2) |
+| **`FlashSentinelRegistry`** *(Permissionless Policy Hub)* | Base Sepolia (`84532`) | [`0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB`](https://sepolia.basescan.org/address/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) |
+| **`FlashSentinelShield`** *(2026 Omni `AbstractCallback`)* | Base Sepolia (`84532`) | [`0x71EEf54619A98081AC8e93813C863F177DA0c74e`](https://sepolia.basescan.org/address/0x71EEf54619A98081AC8e93813C863F177DA0c74e) |
+| **`FlashSentinelReactive`** *(2026 Omni `AbstractReactive`)* | Reactive Lasna Omni (`5318007`) | [`0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB`](https://lasna.reactscan.net/address/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) |
+| **Immutable `SafeHarbor` Wallet** *(Rescued Liquidity)* | Base Sepolia (`84532`) | [`0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70`](https://sepolia.basescan.org/address/0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70) |
+| **Reactive Omni System Contract** | Reactive Lasna Omni (`5318007`) | `0x8888888888888888888888888888888888888888` |
+| **Base Sepolia Callback Proxy** | Base Sepolia (`84532`) | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
+
+Full machine-readable deployment proof: [`deployments/live-proof.json`](deployments/live-proof.json).
+
+---
+
+## Architecture (Native 2026 Reactive Omni)
 
 ```mermaid
 sequenceDiagram
     participant Vault as MonitoredDeFiVault (Base Sepolia · 200ms)
     participant Reg as FlashSentinelRegistry (Base Sepolia)
-    participant RVM as FlashSentinelReactive (Lasna · 5318007)
+    participant Omni as FlashSentinelReactive (Lasna Omni · 0x8888...8888)
     participant Proxy as Callback Proxy (0x476F...3585)
     participant Shield as FlashSentinelShield (Base Sepolia)
     participant Safe as Immutable SafeHarbor Wallet
 
-    Reg-->>RVM: VaultEnrolled / AllowlistUpdated (Dynamic Policy Sync)
+    Reg-->>Omni: VaultEnrolled -> dynamic SYSTEM.subscribe() right inside react()
     Vault->>Vault: upgradeTo(impl) / changeAdmin() / triggerRapidDrain()
-    Vault-->>RVM: Emit EIP-1967 Upgraded / AdminChanged / LargeDrainDetected
-    RVM->>RVM: react(LogRecord) -> Allowlist check + Threat Score (0..100)
+    Vault-->>Omni: Canonical EIP-1967 Upgraded / AdminChanged / LargeDrainDetected
+    Omni->>Omni: react(LogRecord) onlySystem -> Allowlist check + Score (0..100)
     alt Allowlisted Upgrade or Sub-Threshold Drain
-        RVM->>RVM: Emit BenignUpgradeIgnored (0 false positives)
+        Omni->>Omni: Emit BenignUpgradeIgnored (0 false positives)
     else Critical Threat (Score 88-100)
-        RVM-->>Proxy: Emit Callback(84532, Shield, 800_000, executeMitigation)
-        Proxy->>Shield: executeMitigation(rvmId, incidentId, vault, threatType, score, ...)
-        Shield->>Shield: Verify authorizedSenderOnly + rvmIdOnly + block.timestamp cooldown
+        Omni->>Omni: SYSTEM.requestCallbackV_1_0(84532, Shield, 800_000, payload)
+        Proxy->>Shield: executeMitigation(reactiveSender, incidentId, vault, ...)
+        Shield->>Shield: Verify onlyServiceProvider + onlyCallbackSender + block.timestamp cooldown
         Shield->>Vault: emergencyFreezeAndEvacuate(safeHarbor, incidentId)
         Vault->>Safe: Sweep 100% remaining ETH atomically
-        Shield->>Shield: Emit ShieldExecuted(..., originTs, reactiveTs, callbackTs, endToEndSeconds)
+        Shield->>Shield: Emit ShieldExecuted(..., endToEndSeconds = 1s)
     end
 ```
 
 ### Engineering Highlights
-1. **Strictly `block.timestamp`-Based Timers (Base Sepolia 200ms Compliance):** Zero `block.number` cooldowns or deadlines anywhere in the stack. Cooldowns, replay protection, and on-chain loop latency (`callbackTimestamp - originTimestamp`) all use `uint64(block.timestamp)`.
-2. **Official `Reactive-Network/reactive-lib` Integration:**
-   - `FlashSentinelReactive` inherits `AbstractReactive` (`if (!vm)` subscription guard + `vmOnly` `react()` + `rnOnly` dynamic `subscribeVault()` / `unsubscribeVault()`).
-   - `FlashSentinelShield` inherits `AbstractCallback` with dual authentication (`authorizedSenderOnly` against Base Sepolia Callback Proxy `0x476F44b11F5C942c58f4c8E3d0300E5710743585` + `rvmIdOnly(rvmId)`).
-3. **Zero False Positives via On-Chain ReactVM Policy State:** `FlashSentinelReactive` mirrors allowlisted implementations and drain thresholds from `FlashSentinelRegistry`. Pre-audited upgrades emit `BenignUpgradeIgnored` without pausing the protocol.
-4. **Strict Gas / User-Fund Isolation:** Evacuated funds transfer directly from `MonitoredDeFiVault` to the user's immutable `SafeHarbor` address so `FlashSentinelShield`'s ETH balance stays 100% isolated for Reactive Callback Proxy gas reimbursement (`pay()` / `coverDebt()`).
+1. **100% Native 2026 Reactive Omni (`Reactive-Network/reactive-lib-omni`):** Uses `SYSTEM = 0x8888...8888`, `onlySystem`, `SYSTEM.requestCallbackV_1_0(...)`, runtime dynamic `SYSTEM.subscribe(...)` inside `react()`, and `AbstractCallback(callbackProxy, reactiveAddress)` with `onlyServiceProvider` + `onlyCallbackSender`.
+2. **Strictly `block.timestamp`-Based Timers (Base Sepolia 200ms Compliance):** Zero `block.number` timers anywhere — cooldowns, replay guards, and on-chain `endToEndSeconds` telemetry use `uint64(block.timestamp)`.
+3. **Zero False-Positive Allowlist Filtering:** Pre-audited implementations registered in `FlashSentinelRegistry` emit `BenignUpgradeIgnored` on Lasna without pausing the vault.
+4. **Strict Gas / User-Fund Isolation:** Evacuated funds move directly from `MonitoredDeFiVault` → `SafeHarbor` so `FlashSentinelShield`'s ETH reserve remains exclusively dedicated to Callback Proxy gas settlement (`pay()` / `coverDebt()`).
 
 ---
 
-## Contract Suite
+## Reproducing Locally & On Testnet
 
-| Contract | Chain | Role |
-|---|---|---|
-| `contracts/MonitoredDeFiVault.sol` | Base Sepolia (`84532`) | ERC-1967 storage-compliant upgradeable vault with canonical `Upgraded`, `AdminChanged`, `LargeDrainDetected` events & `onlyShield` atomic freeze/evacuation |
-| `contracts/FlashSentinelRegistry.sol` | Base Sepolia (`84532`) | Permissionless vault enrollment, `SafeHarbor` registration, allowlist & drain-bps policy hub |
-| `contracts/FlashSentinelShield.sol` | Base Sepolia (`84532`) | Official `AbstractCallback` receiver authenticating Reactive Callback Proxy + `rvmId`, recording tamper-proof on-chain loop latency |
-| `contracts/FlashSentinelReactive.sol` | Reactive Lasna (`5318007`) | Official `AbstractReactive` RVM threat classifier, allowlist filter, dynamic policy sync & cross-chain `Callback` dispatcher |
-
----
-
-## Quickstart & Verification
-
-### 1. Compile & Run Full Dual-Chain Local EVM Test Suite (7 End-to-End Scenarios)
 ```bash
 npm install
-npm test
+npm test          # Compiles Solidity 0.8.29 + runs full dual-chain Omni EVM test suite (PASS)
 ```
-Tests verify: EIP-1967 raw storage slots, allowlist zero-false-positive filtering, malicious proxy upgrade evacuation (`1.5 ETH` rescued), unauthorized caller / wrong `rvmId` reverts, incident replay protection, `block.timestamp` cooldown enforcement, rogue `AdminChanged` evacuation (`0.8 ETH` rescued), sub-threshold vs rapid drain (`2.0 ETH` rescued), and dynamic `VaultEnrolled` ReactVM policy sync.
+Foundry users can also run `forge build` (`foundry.toml` included).
 
-Foundry users can also compile directly with `forge build` (`foundry.toml` included).
-
-### 2. Deploy Live to Base Sepolia + Reactive Lasna & Record Verified TX Proofs
+Live testnet deployment & proof reproduction:
 ```bash
-# 1. Generate a fresh testnet-only wallet (writes gitignored .env; never prints private key)
-npm run wallet:new
-
-# 2. Drip >= 0.05 free Base Sepolia ETH to PUBLIC_DEPLOYER_ADDRESS
-#    (deploy script automatically bridges 0.02 Base Sepolia ETH -> 2 lREACT via official faucet 0x2afa...5967)
-
-# 3. Deploy all 4 contracts & execute all 4 live cross-chain scenarios with measured ms latency
-npm run deploy:live
-
-# 4. Sync live TX hashes into Cloudflare Workers Telemetry Dashboard & redeploy
-node scripts/sync-dashboard-proof.mjs
-cd dashboard-worker && npx wrangler deploy
+npm run wallet:new        # Generates gitignored testnet-only wallet in .env
+npm run deploy:live       # Bridges lREACT, deploys all 4 contracts, runs all 4 scenarios
+node scripts/sync-dashboard-proof.mjs && cd dashboard-worker && npx wrangler deploy
 ```
-
----
-
-## Live Deployed Contracts & Measured Latency Proofs
-
-*(Populated automatically from `deployments/live-proof.json` after `npm run deploy:live`)*
-
-- **Base Sepolia Callback Proxy:** `0x476F44b11F5C942c58f4c8E3d0300E5710743585`
-- **Reactive Lasna System Contract:** `0x0000000000000000000000000000000000fffFfF`
-- **Live Edge Telemetry & Proxy Scanner:** https://flashsentinel.tranduybaocloud2026.workers.dev

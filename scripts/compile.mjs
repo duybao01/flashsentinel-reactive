@@ -24,7 +24,7 @@ function findImports(importPath) {
   const candidates = [
     path.resolve(ROOT, importPath),
     path.resolve(CONTRACTS_DIR, importPath),
-    path.resolve(ROOT, importPath.replace(/^@reactive\//, 'lib/reactive-lib/src/')),
+    path.resolve(ROOT, importPath.replace(/^@reactive\//, 'lib/reactive-lib-omni/')),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
@@ -40,7 +40,7 @@ export function compileAll() {
     sources: readContractSources(),
     settings: {
       optimizer: { enabled: true, runs: 200 },
-      evmVersion: 'paris',
+      evmVersion: 'cancun',
       outputSelection: {
         '*': {
           '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object'],

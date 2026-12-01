@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.24;
+pragma solidity ^0.8.29;
 
 /// @title MonitoredDeFiVault
 /// @notice ERC-1967 compliant upgradeable DeFi vault on Base Sepolia (~200ms blocks)

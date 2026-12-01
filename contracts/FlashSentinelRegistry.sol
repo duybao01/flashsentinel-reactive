@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.24;
+pragma solidity ^0.8.29;
 
 /// @title FlashSentinelRegistry
 /// @notice On-chain protection policy hub on Base Sepolia. Protocol owners enroll any

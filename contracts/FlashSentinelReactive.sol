@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.24;
+pragma solidity ^0.8.29;
 
-import "../lib/reactive-lib/src/abstract-base/AbstractReactive.sol";
+import { ISystemContract } from "@reactive/src/interfaces/ISystemContract.sol";
+import { IReactive } from "@reactive/src/interfaces/IReactive.sol";
+import { AbstractReactive } from "@reactive/src/base/AbstractReactive.sol";
 
 /// @title FlashSentinelReactive
-/// @notice Autonomous on-chain threat detection & cross-chain evacuation brain deployed on
-///         Reactive Network (Lasna Testnet / Mainnet). Listens to Base Sepolia (~200ms blocks)
-///         EIP-1967 `Upgraded`, `AdminChanged`, `LargeDrainDetected`, and `VaultEnrolled` events,
-///         filters out allowlisted upgrades (zero false positives), and fires immediate callbacks
-///         to `FlashSentinelShield` on Base Sepolia.
+/// @notice Native 2026 Reactive Omni contract (Lasna Testnet 5318007 / Mainnet) inheriting
+///         `Reactive-Network/reactive-lib-omni`'s `AbstractReactive` (`SYSTEM = 0x8888...8888`,
+///         `onlySystem`, `SYSTEM.requestCallbackV_1_0(...)`).
+///         Listens to Base Sepolia (~200ms blocks) EIP-1967 `Upgraded`, `AdminChanged`,
+///         `LargeDrainDetected`, and `VaultEnrolled` events, dynamically subscribes newly enrolled
+///         vaults right inside `react()`, ignores allowlisted upgrades (zero false positives),
+///         and dispatches immediate evacuation callbacks to `FlashSentinelShield`.
 contract FlashSentinelReactive is AbstractReactive {
     uint64 public constant CALLBACK_GAS_LIMIT = 800_000;
 
     // Canonical topic0 hashes
-    // keccak256("Upgraded(address)")
     uint256 public constant TOPIC_UPGRADED =
         uint256(keccak256("Upgraded(address)"));
-    // keccak256("AdminChanged(address,address)")
     uint256 public constant TOPIC_ADMIN_CHANGED =
         uint256(keccak256("AdminChanged(address,address)"));
-    // keccak256("LargeDrainDetected(address,uint256,uint256,uint64)")
     uint256 public constant TOPIC_LARGE_DRAIN =
         uint256(keccak256("LargeDrainDetected(address,uint256,uint256,uint64)"));
-    // keccak256("VaultEnrolled(address,address,address,uint16,uint64)")
     uint256 public constant TOPIC_VAULT_ENROLLED =
         uint256(keccak256("VaultEnrolled(address,address,address,uint16,uint64)"));
-    // keccak256("AllowlistUpdated(address,address,bool,uint64)")
     uint256 public constant TOPIC_ALLOWLIST_UPDATED =
         uint256(keccak256("AllowlistUpdated(address,address,bool,uint64)"));
 
@@ -36,6 +35,7 @@ contract FlashSentinelReactive is AbstractReactive {
     struct MonitoredPolicy {
         uint16 maxDrainBps;
         bool active;
+        bool subscribed;
     }
 
     event ThreatClassified(
@@ -43,7 +43,7 @@ contract FlashSentinelReactive is AbstractReactive {
         address indexed vault,
         uint8 threatType,
         uint8 threatScore,
-        bool callbackEmitted,
+        bool callbackRequested,
         uint64 reactiveTimestamp
     );
 
@@ -53,31 +53,35 @@ contract FlashSentinelReactive is AbstractReactive {
         uint64 reactiveTimestamp
     );
 
-    event PolicySyncedInVM(
+    event PolicySyncedAndSubscribed(
         address indexed vault,
         address allowlistedImpl,
         uint16 maxDrainBps,
         uint64 reactiveTimestamp
     );
 
+    event ShieldAddressUpdated(address indexed oldShield, address indexed newShield);
+
     address public owner;
     uint256 public immutable originChainId;
     uint256 public immutable destinationChainId;
     address public immutable registryAddress;
-    address public immutable shieldAddress;
+    address public shieldAddress;
 
-    // In-ReactVM deterministic security policy state (synced live from Base Sepolia Registry)
-    mapping(address => MonitoredPolicy) public vmPolicies;
-    mapping(address => mapping(address => bool)) public vmAllowlistedImpl;
-    uint256 public vmEvaluatedLogs;
-    uint256 public vmCallbacksTriggered;
-    uint256 public vmBenignIgnored;
+    // Unified single-layer Reactive Omni state
+    mapping(address => MonitoredPolicy) public policies;
+    mapping(address => mapping(address => bool)) public allowlistedImpls;
+    uint256 public evaluatedLogs;
+    uint256 public callbacksRequested;
+    uint256 public benignIgnored;
 
     modifier onlyOwner() {
         require(msg.sender == owner, "ONLY_OWNER");
         _;
     }
 
+    /// @dev Per Reactive Omni docs, deploy FlashSentinelReactive FIRST so its address can be passed
+    ///      immutably as `callbackSender_` into `FlashSentinelShield`, then call `setShieldAddress(shield)`.
     constructor(
         uint256 _originChainId,
         uint256 _destinationChainId,
@@ -85,139 +89,149 @@ contract FlashSentinelReactive is AbstractReactive {
         address _primaryVault,
         address _initialAllowlistedImpl,
         uint16 _initialMaxDrainBps,
-        address _shieldAddress
+        address _initialShieldAddress
     ) payable {
         require(_registryAddress != address(0), "ZERO_REGISTRY");
         require(_primaryVault != address(0), "ZERO_VAULT");
-        require(_shieldAddress != address(0), "ZERO_SHIELD");
 
         owner = msg.sender;
         originChainId = _originChainId;
         destinationChainId = _destinationChainId;
         registryAddress = _registryAddress;
-        shieldAddress = _shieldAddress;
+        shieldAddress = _initialShieldAddress;
 
-        // Seed primary vault policy inside both RN and ReactVM state
-        vmPolicies[_primaryVault] = MonitoredPolicy({
+        policies[_primaryVault] = MonitoredPolicy({
             maxDrainBps: _initialMaxDrainBps > 0 ? _initialMaxDrainBps : 2500,
-            active: true
+            active: true,
+            subscribed: true
         });
         if (_initialAllowlistedImpl != address(0)) {
-            vmAllowlistedImpl[_primaryVault][_initialAllowlistedImpl] = true;
+            allowlistedImpls[_primaryVault][_initialAllowlistedImpl] = true;
         }
 
-        // Only subscribe on Reactive Network (not inside ReactVM mirror instance)
-        if (!vm) {
-            // 1. Registry policy sync events
-            service.subscribe(
-                _originChainId,
-                _registryAddress,
-                TOPIC_VAULT_ENROLLED,
-                REACTIVE_IGNORE,
-                REACTIVE_IGNORE,
-                REACTIVE_IGNORE
-            );
-            service.subscribe(
-                _originChainId,
-                _registryAddress,
-                TOPIC_ALLOWLIST_UPDATED,
-                REACTIVE_IGNORE,
-                REACTIVE_IGNORE,
-                REACTIVE_IGNORE
-            );
-            // 2. Primary vault 3-vector exploit subscriptions
-            _subscribeVaultInternal(_primaryVault);
-        }
+        // Native Reactive Omni subscriptions via SYSTEM (0x8888...8888)
+        SYSTEM.subscribe(
+            _originChainId,
+            _registryAddress,
+            TOPIC_VAULT_ENROLLED,
+            REACTIVE_IGNORE,
+            REACTIVE_IGNORE,
+            REACTIVE_IGNORE
+        );
+        SYSTEM.subscribe(
+            _originChainId,
+            _registryAddress,
+            TOPIC_ALLOWLIST_UPDATED,
+            REACTIVE_IGNORE,
+            REACTIVE_IGNORE,
+            REACTIVE_IGNORE
+        );
+        _subscribeVaultInternal(_primaryVault);
     }
 
-    /// @notice Dynamically adds subscriptions for any newly enrolled Base Sepolia vault.
-    function subscribeVault(address vault) external rnOnly onlyOwner {
+    /// @notice Sets the deployed Base Sepolia `FlashSentinelShield` callback recipient address.
+    function setShieldAddress(address _shieldAddress) external onlyOwner {
+        require(_shieldAddress != address(0), "ZERO_SHIELD");
+        address old = shieldAddress;
+        shieldAddress = _shieldAddress;
+        emit ShieldAddressUpdated(old, _shieldAddress);
+    }
+
+    /// @notice Manually subscribe an additional vault on Reactive Omni.
+    function subscribeVault(address vault) external onlyOwner {
         require(vault != address(0), "ZERO_VAULT");
+        policies[vault].subscribed = true;
         _subscribeVaultInternal(vault);
     }
 
-    /// @notice Unsubscribes a decommissioned vault on Reactive Network.
-    function unsubscribeVault(address vault) external rnOnly onlyOwner {
-        service.unsubscribe(originChainId, vault, TOPIC_UPGRADED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
-        service.unsubscribe(originChainId, vault, TOPIC_ADMIN_CHANGED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
-        service.unsubscribe(originChainId, vault, TOPIC_LARGE_DRAIN, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+    /// @notice Unsubscribe a decommissioned vault on Reactive Omni.
+    function unsubscribeVault(address vault) external onlyOwner {
+        policies[vault].active = false;
+        policies[vault].subscribed = false;
+        SYSTEM.unsubscribe(originChainId, vault, TOPIC_UPGRADED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.unsubscribe(originChainId, vault, TOPIC_ADMIN_CHANGED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.unsubscribe(originChainId, vault, TOPIC_LARGE_DRAIN, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
     }
 
-    /// @notice Core autonomous ReactVM execution entry point invoked immediately on matching logs.
-    function react(LogRecord calldata log) external vmOnly {
-        vmEvaluatedLogs += 1;
+    /// @inheritdoc IReactive
+    function react(LogRecord memory log_) external override onlySystem {
+        evaluatedLogs += 1;
         uint64 nowTs = uint64(block.timestamp);
 
-        // 1. Live policy synchronization from FlashSentinelRegistry
-        if (log._contract == registryAddress) {
-            if (log.topic_0 == TOPIC_VAULT_ENROLLED) {
-                address vault = address(uint160(log.topic_1));
+        // 1. Live policy sync + dynamic runtime subscription right inside react() (Reactive Omni native!)
+        if (log_.contractAddress == registryAddress) {
+            if (log_.topic0 == TOPIC_VAULT_ENROLLED) {
+                address vault = address(uint160(log_.topic1));
                 (address allowlistedImpl, uint16 maxDrainBps, ) = abi.decode(
-                    log.data,
+                    log_.data,
                     (address, uint16, uint64)
                 );
-                vmPolicies[vault] = MonitoredPolicy({
+                bool alreadySub = policies[vault].subscribed;
+                policies[vault] = MonitoredPolicy({
                     maxDrainBps: maxDrainBps,
-                    active: true
+                    active: true,
+                    subscribed: true
                 });
                 if (allowlistedImpl != address(0)) {
-                    vmAllowlistedImpl[vault][allowlistedImpl] = true;
+                    allowlistedImpls[vault][allowlistedImpl] = true;
                 }
-                emit PolicySyncedInVM(vault, allowlistedImpl, maxDrainBps, nowTs);
+                if (!alreadySub) {
+                    _subscribeVaultInternal(vault);
+                }
+                emit PolicySyncedAndSubscribed(vault, allowlistedImpl, maxDrainBps, nowTs);
                 return;
             }
-            if (log.topic_0 == TOPIC_ALLOWLIST_UPDATED) {
-                address vault = address(uint160(log.topic_1));
-                address impl = address(uint160(log.topic_2));
-                (bool allowed, ) = abi.decode(log.data, (bool, uint64));
-                vmAllowlistedImpl[vault][impl] = allowed;
+            if (log_.topic0 == TOPIC_ALLOWLIST_UPDATED) {
+                address vault = address(uint160(log_.topic1));
+                address impl = address(uint160(log_.topic2));
+                (bool allowed, ) = abi.decode(log_.data, (bool, uint64));
+                allowlistedImpls[vault][impl] = allowed;
                 return;
             }
             return;
         }
 
-        // 2. Threat vector evaluation for monitored vault
-        address targetVault = log._contract;
-        MonitoredPolicy memory policy = vmPolicies[targetVault];
-        if (!policy.active) {
+        // 2. Deterministic threat evaluation for monitored vault
+        address targetVault = log_.contractAddress;
+        MonitoredPolicy memory policy = policies[targetVault];
+        if (!policy.active || shieldAddress == address(0)) {
             return;
         }
 
         bytes32 incidentId = keccak256(
-            abi.encodePacked(log.chain_id, targetVault, log.tx_hash, log.log_index, log.topic_0)
+            abi.encodePacked(log_.chainId, targetVault, log_.txHash, log_.logIndex, log_.topic0)
         );
 
         // Vector A: EIP-1967 Proxy Implementation Upgrade
-        if (log.topic_0 == TOPIC_UPGRADED) {
-            address newImpl = address(uint160(log.topic_1));
-            if (vmAllowlistedImpl[targetVault][newImpl]) {
-                // Smart filtering: pre-audited allowlisted upgrade -> ZERO false-positive freeze!
-                vmBenignIgnored += 1;
+        if (log_.topic0 == TOPIC_UPGRADED) {
+            address newImpl = address(uint160(log_.topic1));
+            if (allowlistedImpls[targetVault][newImpl]) {
+                benignIgnored += 1;
                 emit BenignUpgradeIgnored(targetVault, newImpl, nowTs);
                 return;
             }
             bytes32 evidenceHash = keccak256(abi.encodePacked("UPGRADED", newImpl));
-            _dispatchMitigation(incidentId, targetVault, THREAT_PROXY_UPGRADE, 100, nowTs, evidenceHash);
+            _requestMitigationCallback(incidentId, targetVault, THREAT_PROXY_UPGRADE, 100, nowTs, evidenceHash);
             return;
         }
 
-        // Vector B: EIP-1967 ProxyAdmin Takeover / Unexpected Admin Change
-        if (log.topic_0 == TOPIC_ADMIN_CHANGED) {
-            (address previousAdmin, address newAdmin) = abi.decode(log.data, (address, address));
+        // Vector B: EIP-1967 ProxyAdmin Takeover
+        if (log_.topic0 == TOPIC_ADMIN_CHANGED) {
+            (address previousAdmin, address newAdmin) = abi.decode(log_.data, (address, address));
             bytes32 evidenceHash = keccak256(abi.encodePacked("ADMIN_CHANGED", previousAdmin, newAdmin));
-            _dispatchMitigation(incidentId, targetVault, THREAT_ADMIN_TAKEOVER, 95, nowTs, evidenceHash);
+            _requestMitigationCallback(incidentId, targetVault, THREAT_ADMIN_TAKEOVER, 95, nowTs, evidenceHash);
             return;
         }
 
-        // Vector C: Rapid TVL Liquidity Drain Exceeding Policy Threshold
-        if (log.topic_0 == TOPIC_LARGE_DRAIN) {
-            address actor = address(uint160(log.topic_1));
+        // Vector C: Rapid TVL Liquidity Drain
+        if (log_.topic0 == TOPIC_LARGE_DRAIN) {
+            address actor = address(uint160(log_.topic1));
             (uint256 amountWei, uint256 drainBps, uint64 originTs) = abi.decode(
-                log.data,
+                log_.data,
                 (uint256, uint256, uint64)
             );
             if (drainBps < policy.maxDrainBps) {
-                vmBenignIgnored += 1;
+                benignIgnored += 1;
                 emit ThreatClassified(incidentId, targetVault, THREAT_RAPID_DRAIN, 25, false, nowTs);
                 return;
             }
@@ -225,12 +239,12 @@ contract FlashSentinelReactive is AbstractReactive {
             bytes32 evidenceHash = keccak256(
                 abi.encodePacked("RAPID_DRAIN", actor, amountWei, drainBps, originTs)
             );
-            _dispatchMitigation(incidentId, targetVault, THREAT_RAPID_DRAIN, score, nowTs, evidenceHash);
+            _requestMitigationCallback(incidentId, targetVault, THREAT_RAPID_DRAIN, score, nowTs, evidenceHash);
             return;
         }
     }
 
-    function _dispatchMitigation(
+    function _requestMitigationCallback(
         bytes32 incidentId,
         address vault,
         uint8 threatType,
@@ -238,10 +252,10 @@ contract FlashSentinelReactive is AbstractReactive {
         uint64 reactiveTimestamp,
         bytes32 evidenceHash
     ) internal {
-        vmCallbacksTriggered += 1;
+        callbacksRequested += 1;
         emit ThreatClassified(incidentId, vault, threatType, threatScore, true, reactiveTimestamp);
 
-        // First argument `address(0)` is automatically replaced by Reactive Network with our RVM ID
+        // Reactive Omni replaces the first 160 bits (address(0)) with address(this) before delivering
         bytes memory payload = abi.encodeWithSignature(
             "executeMitigation(address,bytes32,address,uint8,uint8,uint64,bytes32)",
             address(0),
@@ -253,12 +267,19 @@ contract FlashSentinelReactive is AbstractReactive {
             evidenceHash
         );
 
-        emit Callback(destinationChainId, shieldAddress, CALLBACK_GAS_LIMIT, payload);
+        SYSTEM.requestCallbackV_1_0(
+            ISystemContract.CallbackConfiguration_V_1_0({
+                chainId: destinationChainId,
+                recipient: shieldAddress,
+                gasLimit: CALLBACK_GAS_LIMIT,
+                payload: payload
+            })
+        );
     }
 
     function _subscribeVaultInternal(address vault) internal {
-        service.subscribe(originChainId, vault, TOPIC_UPGRADED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
-        service.subscribe(originChainId, vault, TOPIC_ADMIN_CHANGED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
-        service.subscribe(originChainId, vault, TOPIC_LARGE_DRAIN, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(originChainId, vault, TOPIC_UPGRADED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(originChainId, vault, TOPIC_ADMIN_CHANGED, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(originChainId, vault, TOPIC_LARGE_DRAIN, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
     }
 }
