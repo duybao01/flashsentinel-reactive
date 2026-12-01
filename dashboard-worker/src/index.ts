@@ -307,9 +307,9 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <div class="sub">Chain 84532 · ~200ms blocks · block.timestamp timers</div>
     </div>
     <div class="card">
-      <div class="k">Reactive Lasna Brain</div>
+      <div class="k">Reactive Lasna Omni</div>
       <div class="v" style="color:var(--cyan)">${telemetry.reactiveLasna.status} · #${telemetry.reactiveLasna.latestBlock ?? '—'}</div>
-      <div class="sub">Chain 5318007 · AbstractReactive (RVM)</div>
+      <div class="sub">Chain 5318007 · Omni SYSTEM 0x8888...8888</div>
     </div>
     <div class="card">
       <div class="k">Measured 3-Hop Loop</div>
@@ -319,17 +319,17 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="card">
       <div class="k">False-Positive Guard</div>
       <div class="v">Allowlist Filter</div>
-      <div class="sub">Audited upgrades ignored inside ReactVM</div>
+      <div class="sub">Audited upgrades ignored in react()</div>
     </div>
   </div>
 
   <div class="section">
-    <h2>Autonomous 3-Hop Architecture</h2>
+    <h2>Autonomous 3-Hop Architecture (Native 2026 Reactive Omni)</h2>
     <div class="flow">
       <div class="step"><b>Hop 1 · Base Sepolia (t0)</b><h3>Exploit Signal Emitted</h3><p><code>MonitoredDeFiVault</code> emits canonical EIP-1967 <code>Upgraded</code>, <code>AdminChanged</code>, or <code>LargeDrainDetected</code> &amp; stamps <code>block.timestamp</code>.</p></div>
-      <div class="step"><b>Hop 2 · Reactive Lasna (t1)</b><h3>ReactVM Threat Engine</h3><p><code>FlashSentinelReactive</code> intercepts the log, ignores allowlisted upgrades, scores 88–100/100 threats, and emits <code>Callback</code>.</p></div>
-      <div class="step"><b>Hop 3 · Base Sepolia (t2)</b><h3>Atomic Freeze &amp; Evacuate</h3><p><code>FlashSentinelShield</code> verifies <code>authorizedSenderOnly</code> + <code>rvmIdOnly</code>, freezes vault, and sweeps ETH directly to <code>SafeHarbor</code>.</p></div>
-      <div class="step"><b>Telemetry · On-Chain Proof</b><h3>Verifiable Latency</h3><p><code>ShieldExecuted</code> logs <code>originTimestamp</code>, <code>reactiveTimestamp</code>, <code>callbackTimestamp</code>, and exact <code>endToEndSeconds</code>.</p></div>
+      <div class="step"><b>Hop 2 · Reactive Lasna (t1)</b><h3>Omni Threat Engine</h3><p><code>FlashSentinelReactive</code> (<code>onlySystem</code>) ignores allowlisted upgrades, scores 88–100/100 threats, and calls <code>SYSTEM.requestCallbackV_1_0</code>.</p></div>
+      <div class="step"><b>Hop 3 · Base Sepolia (t2)</b><h3>Atomic Freeze &amp; Evacuate</h3><p><code>FlashSentinelShield</code> verifies <code>onlyServiceProvider</code> + <code>onlyCallbackSender</code>, freezes vault, and sweeps ETH directly to <code>SafeHarbor</code>.</p></div>
+      <div class="step"><b>Telemetry · On-Chain Proof</b><h3>Verifiable Latency</h3><p><code>ShieldExecuted</code> logs <code>originTimestamp</code>, <code>reactiveTimestamp</code>, <code>callbackTimestamp</code>, and exact <code>endToEndSeconds</code> (1s).</p></div>
     </div>
   </div>
 
