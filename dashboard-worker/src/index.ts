@@ -21,6 +21,7 @@ const SEL_INCIDENT_COUNT = '0x95962692';
 const SEL_ENROLLED_COUNT = '0x2ac16cad';
 const SEL_VAULT_FROZEN = '0x054f7d9c';
 const SEL_ENROLL_VAULT = '0x29175a40';
+const SEL_GET_INCIDENT = '0x9578615e';
 
 // Auto-updated by `scripts/sync-dashboard-proof.mjs` once live testnet deployment completes
 const LIVE_PROOF: any = {
@@ -294,7 +295,7 @@ async function getNetworkTelemetry() {
   const [lasnaBlockHex, evalLogsHex, cbReqHex, benignHex, reactiveBalHex] = lasnaBatch;
 
   return {
-    version: '2.0.0-omni',
+    version: '3.0.0-omni',
     baseSepolia: {
       chainId: 84532,
       rpc: BASE_SEPOLIA_RPC,
@@ -333,6 +334,47 @@ async function getNetworkTelemetry() {
     proof: LIVE_PROOF,
     timestamp: new Date().toISOString(),
   };
+}
+
+async function readOnChainIncidents() {
+  const shield = LIVE_PROOF.contracts.FlashSentinelShield;
+  const countHex = await rpcCall(BASE_SEPOLIA_RPC, 'eth_call', [{ to: shield, data: SEL_INCIDENT_COUNT }, 'latest']);
+  const count = Math.min(20, hexToDec(countHex) || 0);
+  if (count === 0) return { shield, count: 0, incidents: [] };
+
+  const calls = Array.from({ length: count }, (_, i) => ({
+    method: 'eth_call',
+    params: [{ to: shield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
+  }));
+  const rawList = await rpcBatch(BASE_SEPOLIA_RPC, calls);
+  const typeNames: Record<number, string> = {
+    1: 'EIP-1967 Proxy Upgrade',
+    2: 'ProxyAdmin Takeover',
+    3: 'Rapid Liquidity Drain',
+  };
+  const incidents = rawList
+    .filter((h) => typeof h === 'string' && h.length >= 2 + 11 * 64)
+    .map((h, idx) => {
+      const hex = h.slice(2);
+      const w = (k: number) => hex.slice(k * 64, (k + 1) * 64);
+      const tType = parseInt(w(3), 16);
+      return {
+        index: idx,
+        incidentId: '0x' + w(0),
+        vault: '0x' + w(1).slice(24),
+        safeHarbor: '0x' + w(2).slice(24),
+        threatType: tType,
+        threatLabel: typeNames[tType] || `Vector #${tType}`,
+        threatScore: parseInt(w(4), 16),
+        originTimestamp: parseInt(w(5), 16),
+        reactiveTimestamp: parseInt(w(6), 16),
+        callbackTimestamp: parseInt(w(7), 16),
+        endToEndSeconds: parseInt(w(8), 16),
+        evacuatedWei: BigInt('0x' + w(9)).toString(),
+        evidenceHash: '0x' + w(10),
+      };
+    });
+  return { shield, network: 'Base Sepolia (84532)', count, incidents, readDirectlyFromEvmStorage: true };
 }
 
 async function verifyAllLiveProofs() {
@@ -557,6 +599,17 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   </div>
 
   <div class="section card">
+    <h2>
+      <span>Live On-Chain Storage Ledger (<code>FlashSentinelShield.getIncident(0..N)</code> — Decoded Direct From Base Sepolia EVM)</span>
+      <button id="reloadIncidentsBtn" class="secondary">Reload EVM Storage</button>
+    </h2>
+    <table>
+      <thead><tr><th>#</th><th>Threat Vector</th><th>Score</th><th>On-Chain End-to-End</th><th>Evacuated (wei)</th><th>Incident ID &amp; Evidence Hash</th></tr></thead>
+      <tbody id="evmIncidentsBody"><tr><td colspan="6" style="color:var(--muted)">Reading FlashSentinelShield storage slots directly from Base Sepolia RPC...</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section card">
     <h2>Live Deployed 2026 Reactive Omni Contracts</h2>
     <table>
       <thead><tr><th>Contract</th><th>Network</th><th>Address</th></tr></thead>
@@ -683,6 +736,28 @@ document.getElementById('verifyProofsBtn').addEventListener('click', async () =>
   }
 });
 
+async function loadEvmIncidents() {
+  const tb = document.getElementById('evmIncidentsBody');
+  tb.innerHTML = '<tr><td colspan="6" style="color:#94a3b8">Calling getIncident(0..N) directly on Base Sepolia Shield...</td></tr>';
+  try {
+    const d = await (await fetch('/api/incidents')).json();
+    tb.innerHTML = (d.incidents || []).map((inc) =>
+      '<tr>' +
+        '<td><strong>#' + inc.index + '</strong></td>' +
+        '<td><strong>' + inc.threatLabel + '</strong></td>' +
+        '<td><span class="badge crit">' + inc.threatScore + '/100</span></td>' +
+        '<td><strong style="color:#14dcb2">' + inc.endToEndSeconds + 's on-chain</strong> <span style="color:#64748b">(' + inc.originTimestamp + ' → ' + inc.callbackTimestamp + ')</span></td>' +
+        '<td><code>' + inc.evacuatedWei + ' wei</code></td>' +
+        '<td><code>' + inc.incidentId.slice(0, 14) + '...</code> · <code>' + inc.evidenceHash.slice(0, 12) + '...</code></td>' +
+      '</tr>'
+    ).join('');
+  } catch (e) {
+    tb.innerHTML = '<tr><td colspan="6">RPC Error: ' + String(e) + '</td></tr>';
+  }
+}
+document.getElementById('reloadIncidentsBtn').addEventListener('click', loadEvmIncidents);
+loadEvmIncidents();
+
 async function connectWallet() {
   if (!window.ethereum) {
     alert('MetaMask / EIP-1193 wallet not detected in this browser.');
@@ -749,6 +824,15 @@ export default {
     if (url.pathname === '/api/status') {
       const telemetry = await getNetworkTelemetry();
       return new Response(JSON.stringify(telemetry, null, 2), { headers: cors });
+    }
+
+    if (url.pathname === '/api/incidents') {
+      try {
+        const result = await readOnChainIncidents();
+        return new Response(JSON.stringify(result, null, 2), { headers: cors });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
+      }
     }
 
     if (url.pathname === '/api/verify-proofs') {
