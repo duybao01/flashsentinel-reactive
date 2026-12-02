@@ -1,15 +1,27 @@
-# FlashSentinel — 1-Second Autonomous EIP-1967 Proxy-Upgrade & Liquidity Evacuation Shield
+# FlashSentinel v2.0 — 1-Second Autonomous EIP-1967 Proxy-Upgrade & Liquidity Evacuation Shield
 
 > **Reactive Omni Buildathon Submission · Track: _Every Second Counts_**
 >
-> **Live Telemetry & Pre-Audit Portal:** https://flashsentinel.tranduybaocloud2026.workers.dev
+> **Live Telemetry, RPC Verifier & Multi-Chain Enroller:** https://flashsentinel.tranduybaocloud2026.workers.dev
 > **2-Minute 19-Second Demo Video:** https://youtu.be/9ST2IjDw1gQ
+> **Live JSON Receipt Verifier:** https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs
+
+---
+
+## Judging Rubric Self-Verification (`Execution · Integration · Usefulness · Craft`)
+
+| Rubric Pillar | Verifiable Proof in FlashSentinel v2.0 |
+| :--- | :--- |
+| **1. Execution (`Does it run?`)** | **4/4 live deployed contracts** + **11/11 confirmed on-chain TX receipts** across Base Sepolia (`84532`) & Reactive Lasna Omni (`5318007`). Independently verify in 1 command via `npm run verify:live` or 1 click at `/api/verify-proofs`. |
+| **2. Integration (`Is Reactivity core?`)** | `FlashSentinelReactive` inherits 2026 `AbstractReactive` (`SYSTEM = 0x8888...8888`, `onlySystem`), dynamically calls `SYSTEM.subscribe(...)` **right inside `react()`** when new vaults enroll, runs on-chain allowlist filtering, and dispatches `SYSTEM.requestCallbackV_1_0` to `FlashSentinelShield` (`AbstractCallback` with `onlyServiceProvider` + `onlyCallbackSender`). |
+| **3. Usefulness (`Real DeFi problem?`)** | Prevents catastrophic EIP-1967 Proxy Takeovers, ProxyAdmin Hijacks, and Rapid TVL Drains in **`1.0s` (`5` Base blocks)** vs `45s–15m` for bots/multisigs. Includes live **5-chain EIP-1967/Beacon Proxy Scanner** (Base, Base Sepolia, Unichain, Unichain Sepolia, Ethereum) + **1-click MetaMask Registry Enrollment** + interactive **"Every Second Counts" Loss Simulator**. |
+| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain EVM VM + `test/FlashSentinel.t.sol` Foundry unit & fuzz suite), strictly `block.timestamp` timers (Base 200ms compliant), gas/fund isolation, and live zero-static-trust RPC telemetry dashboard. |
 
 ---
 
 ## Measured Live End-to-End Performance (Base Sepolia ~200ms ↔ Reactive Lasna Omni)
 
-Every scenario below was executed **live on-chain** between **Base Sepolia (`84532`)** and **Reactive Lasna Omni (`5318007`)** using the official **2026 `Reactive-Network/reactive-lib-omni`** (`SYSTEM = 0x8888...8888`, `onlySystem`, `SYSTEM.requestCallbackV_1_0`, and `AbstractCallback` with `onlyServiceProvider` + `onlyCallbackSender`):
+Every scenario below was executed **live on-chain** between **Base Sepolia (`84532`)** and **Reactive Lasna Omni (`5318007`)** using the official **2026 `Reactive-Network/reactive-lib-omni`**:
 
 | Scenario | Origin TX (Base Sepolia) | Reactive TX (Lasna Omni) | Callback TX (Base Sepolia) | Measured Loop Latency | Score & Outcome |
 |---|---|---|---|---|---|
@@ -18,7 +30,7 @@ Every scenario below was executed **live on-chain** between **Base Sepolia (`845
 | **2. Unauthorized ProxyAdmin Change** | [`0xd15ecf...a11e`](https://sepolia.basescan.org/tx/0xd15ecfb481fa9f60a0430cd1cde2557d63ffc8b2781b414bcf3effe15a03a11e) | [`0xcff7bf...1a53`](https://lasna.reactscan.net/tx/0xcff7bf88f8f2478303b47de11f8234fe0e2123388ce91d279248a52262231a53) | [`0xb8b4c1...4b7a`](https://sepolia.basescan.org/tx/0xb8b4c1e885629bfc3e9eff96bd12a2b165a50b7969261307836b8f4281574b7a) | **`1s` on-chain · `1,389 ms` wall-clock** | **`95/100`** · Frozen + **100% ETH evacuated** |
 | **3. Rapid 45% TVL Liquidity Drain** | [`0xa9c07b...4d34`](https://sepolia.basescan.org/tx/0xa9c07b2090e09dc99258df9c01fc3594c8e1a2d979ad78e3f4914500ccb34d34) | [`0x8d8d30...6f46`](https://lasna.reactscan.net/tx/0x8d8d308cc59cb9ad5a9c7a317227d425afbf0891d1ddcdeabd53679ef2b66f46) | [`0x373851...2875`](https://sepolia.basescan.org/tx/0x3738513f1e5ab24fd33f456adcfb46de1956fd1a2a2d6b57acdf1891aa9b2875) | **`1s` on-chain · `1,392 ms` wall-clock** | **`88/100`** · Frozen + **100% ETH evacuated** |
 
-### Why Every Second Counts on Base (~200ms Blocks)
+### Why Every Second Counts on Base (~200ms Blocks) & Unichain (~1s Blocks)
 | Defense Approach | Detection-to-Evacuation Latency | Autonomous Fund Rescue | False-Positive Guard |
 |---|---|---|---|
 | Manual Multisig Response | 15 – 60 minutes (4,500 – 18,000 Base blocks) | No | Manual |
@@ -70,23 +82,22 @@ sequenceDiagram
     end
 ```
 
-### Engineering Highlights
-1. **100% Native 2026 Reactive Omni (`Reactive-Network/reactive-lib-omni`):** Uses `SYSTEM = 0x8888...8888`, `onlySystem`, `SYSTEM.requestCallbackV_1_0(...)`, runtime dynamic `SYSTEM.subscribe(...)` inside `react()`, and `AbstractCallback(callbackProxy, reactiveAddress)` with `onlyServiceProvider` + `onlyCallbackSender`.
-2. **Strictly `block.timestamp`-Based Timers (Base Sepolia 200ms Compliance):** Zero `block.number` timers anywhere — cooldowns, replay guards, and on-chain `endToEndSeconds` telemetry use `uint64(block.timestamp)`.
-3. **Zero False-Positive Allowlist Filtering:** Pre-audited implementations registered in `FlashSentinelRegistry` emit `BenignUpgradeIgnored` on Lasna without pausing the vault.
-4. **Strict Gas / User-Fund Isolation:** Evacuated funds move directly from `MonitoredDeFiVault` → `SafeHarbor` so `FlashSentinelShield`'s ETH reserve remains exclusively dedicated to Callback Proxy gas settlement (`pay()` / `coverDebt()`).
-
 ---
 
-## Reproducing Locally & On Testnet
+## Reproducing Locally, Auditing & Verifying Live
 
 ```bash
 npm install
-npm test          # Compiles Solidity 0.8.29 + runs full dual-chain Omni EVM test suite (PASS)
+npm test            # Compiles Solidity 0.8.29 + runs full dual-chain Omni EVM test suite
+npm run verify:live # Verifies 4/4 deployed contracts + 11/11 live 3-hop receipts on Base Sepolia & Lasna
 ```
-Foundry users can also run `forge build` (`foundry.toml` included).
 
-Live testnet deployment & proof reproduction:
+Foundry users can also run the included Solidity unit + fuzz suite:
+```bash
+forge test -vvv     # Runs test/FlashSentinel.t.sol (allowlist, evacuation, onlySystem, dynamic sub, fuzz)
+```
+
+Live testnet deployment & dashboard sync:
 ```bash
 npm run wallet:new        # Generates gitignored testnet-only wallet in .env
 npm run deploy:live       # Bridges lREACT, deploys all 4 contracts, runs all 4 scenarios
