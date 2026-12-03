@@ -31,7 +31,7 @@ async function rpc(urls, method, params = []) {
   throw lastErr;
 }
 
-console.log('=== FlashSentinel v5.0 Live 3-Network On-Chain Verifier (Base Sepolia <-> Lasna Omni <-> Eth Sepolia) ===\n');
+console.log('=== FlashSentinel v6.0 APEX Live 3-Network On-Chain Verifier (Base Sepolia <-> Lasna Omni <-> Eth Sepolia) ===\n');
 
 const contractChecks = [
   ['MonitoredDeFiVault (Base Sepolia 84532)', BASE_RPCS, proof.contracts.MonitoredDeFiVault],

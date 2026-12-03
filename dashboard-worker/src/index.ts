@@ -818,7 +818,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="card hl">
       <div class="k">Ethereum Sepolia (L1 Dest)</div>
       <div class="v" style="color:#a78bfa">${telemetry.ethSepolia.status} · #${telemetry.ethSepolia.latestBlock ?? '—'}</div>
-      <div class="sub">Chain 11155111 · 3/3 Exact · ${telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ARMED'}</div>
+      <div class="sub">Chain 11155111 · 5/5 Exact · ${telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ARMED'}</div>
     </div>
     <div class="card">
       <div class="k">Verified On-Chain Proof</div>
@@ -1044,7 +1044,7 @@ document.getElementById('exportBundleBtn').addEventListener('click', async () =>
   const blob = new Blob([JSON.stringify({ status, proofs, incidents }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'flashsentinel-v5-judge-proof-bundle.json';
+  a.download = 'flashsentinel-v6-judge-proof-bundle.json';
   a.click();
 });
 

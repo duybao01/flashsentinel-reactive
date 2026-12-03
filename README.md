@@ -1,9 +1,9 @@
 # FlashSentinel v6.0 APEX — Autonomous 3-Network Cross-Chain & Self-Expanding Reactive Omni Shield
 
 [![FlashSentinel CI](https://github.com/duybao01/flashsentinel-reactive/actions/workflows/ci.yml/badge.svg)](https://github.com/duybao01/flashsentinel-reactive/actions/workflows/ci.yml)
-[![Sourcify Verified](https://img.shields.io/badge/Sourcify-8%2F8_Exact_Match_(Base_+_Eth)-00f5d4)](https://repo.sourcify.dev/11155111/0x1aB816Aed6c9d8a8Ad6Fae3484Fe5aaaA8f3CAce)
+[![Sourcify Verified](https://img.shields.io/badge/Sourcify-8%2F8_Exact_Match_%28Base_+_Eth%29-00f5d4)](https://repo.sourcify.dev/11155111/0x1aB816Aed6c9d8a8Ad6Fae3484Fe5aaaA8f3CAce)
 [![Live Console](https://img.shields.io/badge/Live_Console-Cloudflare_Edge-38bdf8)](https://flashsentinel.tranduybaocloud2026.workers.dev)
-[![Demo Video](https://img.shields.io/badge/Demo_Video-1080p_(2:19)-FF0000?logo=youtube)](https://youtu.be/9ST2IjDw1gQ)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-1080p_%282:19%29-FF0000?logo=youtube)](https://youtu.be/9ST2IjDw1gQ)
 
 > **Reactive Omni Buildathon Submission · Track: _Every Second Counts_**
 >
