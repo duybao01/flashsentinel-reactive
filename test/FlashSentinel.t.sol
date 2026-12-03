@@ -180,7 +180,13 @@ contract FlashSentinelTest {
             txHash: 123,
             logIndex: 0
         });
-        vm.expectRevert(bytes("Authorized system only"));
+        vm.expectRevert(
+            abi.encodeWithSignature(
+                "NotAuthorized(address,address)",
+                address(this),
+                address(0x8888888888888888888888888888888888888888)
+            )
+        );
         reactive.react(rec);
     }
 
