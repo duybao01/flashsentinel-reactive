@@ -8,3 +8,5 @@ cache/
 wallet-testnet.json
 dashboard-worker/.wrangler/
 dashboard-worker/node_modules/
+
+demo-video/work/

@@ -703,7 +703,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="card hl">
       <div class="k">Ethereum Sepolia (L1 Dest)</div>
       <div class="v" style="color:#a78bfa">${telemetry.ethSepolia.status} · #${telemetry.ethSepolia.latestBlock ?? '—'}</div>
-      <div class="sub">Chain 11155111 · 3/3 Verified · ${telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ARMED'}</div>
+      <div class="sub">Chain 11155111 · 3/3 Exact · ${telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ARMED'}</div>
     </div>
     <div class="card">
       <div class="k">Verified On-Chain Proof</div>
