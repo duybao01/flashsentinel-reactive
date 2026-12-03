@@ -20,6 +20,7 @@ const embedded = {
   contracts: proof.contracts,
   scenarios: proof.scenarios,
   crossChainProof: proof.crossChainProof || null,
+  dynamicSubscribeProof: proof.dynamicSubscribeProof || null,
 };
 
 const src = fs.readFileSync(workerSrcPath, 'utf8');

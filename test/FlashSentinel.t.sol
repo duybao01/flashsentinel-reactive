@@ -268,6 +268,43 @@ contract FlashSentinelTest {
         }
     }
 
+    function testFuzzShieldGasReserveNeverDrainedByVaultEvacuation(uint96 depositWei) public {
+        uint256 amount = uint256(depositWei % 50 ether) + 1 wei;
+        vm.deal(address(this), amount + 2 ether);
+        MonitoredDeFiVault fuzzedVault = new MonitoredDeFiVault{ value: amount }(initialImpl, initialAdmin);
+        registry.enrollVault(address(fuzzedVault), safeHarbor, allowlistedImpl, 2500);
+        fuzzedVault.setSentinelShield(address(shield));
+
+        uint256 shieldBefore = address(shield).balance;
+        uint256 safeBefore = safeHarbor.balance;
+
+        fuzzedVault.upgradeTo(maliciousImpl);
+        reactive.subscribeVault(address(fuzzedVault));
+        IReactive.LogRecord memory rec = IReactive.LogRecord({
+            chainId: BASE_SEPOLIA,
+            contractAddress: address(fuzzedVault),
+            topic0: reactive.TOPIC_UPGRADED(),
+            topic1: uint256(uint160(maliciousImpl)),
+            topic2: 0,
+            topic3: 0,
+            data: "",
+            blockNumber: 12,
+            opCode: 0,
+            blockHash: 0,
+            txHash: uint256(keccak256(abi.encodePacked("fuzz-gas-iso", amount))),
+            logIndex: 0
+        });
+        mockSys.deliver(payable(address(reactive)), rec);
+        (, , , bytes memory rawPayload) = mockSys.lastCallback();
+        bytes memory stamped = _stampReactiveSender(rawPayload, address(reactive));
+        vm.warp(block.timestamp + 10);
+        mockProxy.forward(address(shield), stamped);
+
+        require(fuzzedVault.frozen(), "FUZZ_VAULT_NOT_FROZEN");
+        require(safeHarbor.balance == safeBefore + amount, "FUZZ_EVACUATION_MISMATCH");
+        require(address(shield).balance == shieldBefore, "INVARIANT_VIOLATION_GAS_RESERVE_TOUCHED");
+    }
+
     function _stampReactiveSender(bytes memory payload, address sender) internal pure returns (bytes memory out) {
         out = new bytes(payload.length);
         for (uint256 i = 0; i < payload.length; i++) {

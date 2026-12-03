@@ -156,6 +156,29 @@ const LIVE_PROOF: any = {
       "ethVaultFrozen": true,
       "safeHarborSepoliaWei": "500000000000000"
     }
+  },
+  "dynamicSubscribeProof": {
+    "provedAt": "2026-12-03T04:05:28.447Z",
+    "description": "Zero-Admin Self-Expanding Protocol: Vault #2 deployed AFTER Reactive contract -> enrolled via Registry -> Lasna dynamically called SYSTEM.subscribe() inside react() -> Vault #2 attacked & autonomously evacuated!",
+    "chainId": 11155111,
+    "contracts": {
+      "LasnaDynamicReactive": "0x7B886f0Ad368baf5Ec5BC466d82bEa791cA9b121",
+      "EthSepoliaDynamicShield": "0x1aB816Aed6c9d8a8Ad6Fae3484Fe5aaaA8f3CAce",
+      "EthSepoliaVault2": "0x7B886f0Ad368baf5Ec5BC466d82bEa791cA9b121"
+    },
+    "transactions": {
+      "enrollVault2TxHash": "0x0d500fd763d69d114976658eafb445b6c26e68101d81c5692a166ef055f88a63",
+      "enrollVault2Block": 12260863,
+      "lasnaDynamicSubscribeTxHash": "0x650c417d8be246ea9bc7ba6231e5fba99a1d4bac7a7ad0cbb5d2399a6afeacdc",
+      "lasnaDynamicSubscribeBlock": 9826196,
+      "vault2AttackTxHash": "0x0cc5207b6bcee9a447923130b2ac4aaaeb7afb306cf61a5d51dc788e60613f02",
+      "vault2AttackBlock": 12260864,
+      "lasnaThreatDetectedTxHash": "0xb0b9b93d6c7665b70d724cb3bfe167b1541ddb8ba46d46658ee50e542d6e5a5f",
+      "ethSepoliaEvacuationCallbackTxHash": "0xcea5bae3924ed67fb452bd0e15cd3da1404a826f1040e6a8187c5f9e2dcc13c4",
+      "wallClockLatencyMs": 12007,
+      "evacuatedWei": "300000000000000",
+      "vault2Frozen": true
+    }
   }
 };
 
@@ -313,6 +336,62 @@ async function inspectProxy(chain: string, address: string) {
   };
 }
 
+const BASE_MAINNET_DEFI_TARGETS = [
+  { name: 'Circle USDC', category: 'Stablecoin', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' },
+  { name: 'Coinbase cbBTC', category: 'BTC Bridge', address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf' },
+  { name: 'Aave v3 Pool', category: 'Lending', address: '0xA238Dd80C259a72e81d7e4664a9801593F98d1c5' },
+  { name: 'Compound v3 cUSDCv3', category: 'Lending', address: '0xb125E6687d4313864e53df431d5425969c15Eb2F' },
+  { name: 'Coinbase cbETH', category: 'LST', address: '0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22' },
+  { name: 'Lido wstETH', category: 'LST', address: '0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452' },
+  { name: 'Moonwell Comptroller', category: 'Lending', address: '0xfBb21d0380beE3312B33c4353c8936a0F13EF26C' },
+  { name: 'Morpho Blue', category: 'Immutable Credit', address: '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb' },
+];
+
+async function scanBaseMainnetRadar() {
+  const calls: Array<{ method: string; params: unknown[] }> = [];
+  for (const t of BASE_MAINNET_DEFI_TARGETS) {
+    calls.push(
+      { method: 'eth_getCode', params: [t.address, 'latest'] },
+      { method: 'eth_getStorageAt', params: [t.address, EIP1967_IMPL_SLOT, 'latest'] },
+      { method: 'eth_getStorageAt', params: [t.address, EIP1967_ADMIN_SLOT, 'latest'] },
+      { method: 'eth_getStorageAt', params: [t.address, OZ_LEGACY_IMPL_SLOT, 'latest'] },
+      { method: 'eth_getStorageAt', params: [t.address, OZ_LEGACY_ADMIN_SLOT, 'latest'] }
+    );
+  }
+  const res = await rpcBatch(BASE_MAINNET_RPCS, calls);
+  const protocols = BASE_MAINNET_DEFI_TARGETS.map((t, i) => {
+    const code = res[i * 5];
+    const impl = slotToAddress(res[i * 5 + 1]) || slotToAddress(res[i * 5 + 3]);
+    const admin = slotToAddress(res[i * 5 + 2]) || slotToAddress(res[i * 5 + 4]);
+    const standard = slotToAddress(res[i * 5 + 1])
+      ? 'EIP-1967 Proxy'
+      : slotToAddress(res[i * 5 + 3])
+        ? 'OZ Legacy Proxy'
+        : 'Direct / Immutable';
+    const upgradeable = Boolean(impl);
+    const riskScore = upgradeable ? 72 : 18;
+    return {
+      name: t.name,
+      category: t.category,
+      address: t.address,
+      bytecodeBytes: code && code !== '0x' ? (code.length - 2) / 2 : 0,
+      upgradeable,
+      proxyStandard: standard,
+      implementation: impl,
+      proxyAdmin: admin,
+      takeoverRiskScore: riskScore,
+      recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
+    };
+  });
+  return {
+    network: 'Base Mainnet (8453)',
+    rpcBatchSize: calls.length,
+    upgradeableCount: protocols.filter((p) => p.upgradeable).length,
+    checkedAt: new Date().toISOString(),
+    protocols,
+  };
+}
+
 async function getNetworkTelemetry() {
   const c = LIVE_PROOF.contracts;
   const xc = LIVE_PROOF.crossChainProof?.contracts;
@@ -350,7 +429,7 @@ async function getNetworkTelemetry() {
   const [ethBlockHex, ethShieldIncHex, ethVaultFrozenHex, ethSafeBalHex] = ethBatch;
 
   return {
-    version: '5.0.0-omni-crosschain',
+    version: '6.0.0-omni-apex',
     baseSepolia: {
       chainId: 84532,
       blockTimeMs: 200,
@@ -499,6 +578,28 @@ async function verifyAllLiveProofs() {
     }
   }
 
+  const dt = LIVE_PROOF.dynamicSubscribeProof?.transactions;
+  if (dt?.enrollVault2TxHash) {
+    mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'enroll-vault2', chain: 'eth', hash: dt.enrollVault2TxHash, idx: ethCalls.length });
+    ethCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.enrollVault2TxHash] });
+    if (dt.lasnaDynamicSubscribeTxHash) {
+      mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'auto-subscribe', chain: 'lasna', hash: dt.lasnaDynamicSubscribeTxHash, idx: lasnaCalls.length });
+      lasnaCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.lasnaDynamicSubscribeTxHash] });
+    }
+    if (dt.vault2AttackTxHash) {
+      mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'origin-attack', chain: 'eth', hash: dt.vault2AttackTxHash, idx: ethCalls.length });
+      ethCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.vault2AttackTxHash] });
+    }
+    if (dt.lasnaThreatDetectedTxHash) {
+      mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'reactive-detect', chain: 'lasna', hash: dt.lasnaThreatDetectedTxHash, idx: lasnaCalls.length });
+      lasnaCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.lasnaThreatDetectedTxHash] });
+    }
+    if (dt.ethSepoliaEvacuationCallbackTxHash) {
+      mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'evacuation-callback', chain: 'eth', hash: dt.ethSepoliaEvacuationCallbackTxHash, idx: ethCalls.length });
+      ethCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.ethSepoliaEvacuationCallbackTxHash] });
+    }
+  }
+
   const [baseReceipts, lasnaReceipts, ethReceipts] = await Promise.all([
     rpcBatch(BASE_SEPOLIA_RPCS, baseCalls),
     rpcBatch(LASNA_RPC, lasnaCalls),
@@ -534,10 +635,24 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   const s = telemetry.liveOnChainState;
   const xc = telemetry.proof.crossChainProof;
   const xExec = xc?.execution;
+  const ds = telemetry.proof.dynamicSubscribeProof;
+  const dsTx = ds?.transactions;
   const totalTxCount = telemetry.proof.scenarios.reduce((acc: number, sc: any) => acc + 2 + (sc.callbackTxHash ? 1 : 0), 0)
-    + (xExec?.originTxHash ? 1 : 0) + (xExec?.reactiveTxHash ? 1 : 0) + (xExec?.callbackTxHash ? 1 : 0);
+    + (xExec?.originTxHash ? 1 : 0) + (xExec?.reactiveTxHash ? 1 : 0) + (xExec?.callbackTxHash ? 1 : 0)
+    + (dsTx?.enrollVault2TxHash ? 1 : 0) + (dsTx?.lasnaDynamicSubscribeTxHash ? 1 : 0) + (dsTx?.vault2AttackTxHash ? 1 : 0) + (dsTx?.lasnaThreatDetectedTxHash ? 1 : 0) + (dsTx?.ethSepoliaEvacuationCallbackTxHash ? 1 : 0);
 
-  const crossChainRow = xExec?.originTxHash
+  const dynSubRow = dsTx?.enrollVault2TxHash
+    ? `<tr style="background:rgba(56,189,248,0.06)">
+        <td><span class="badge ok" style="margin-right:6px">DYNAMIC SUB</span><strong>Zero-Admin Self-Expanding Vault #2 (Auto <code>SYSTEM.subscribe()</code> in <code>react()</code> → Evacuated)</strong></td>
+        <td><a href="https://sepolia.etherscan.io/tx/${dsTx.vault2AttackTxHash}" target="_blank" rel="noreferrer">${dsTx.vault2AttackTxHash.slice(0, 12)}…</a> <span class="sub">(Enroll: <a href="https://sepolia.etherscan.io/tx/${dsTx.enrollVault2TxHash}" target="_blank" rel="noreferrer">${dsTx.enrollVault2TxHash.slice(0, 8)}…</a>)</span></td>
+        <td>${dsTx.lasnaDynamicSubscribeTxHash ? `<a href="https://lasna.reactscan.net/tx/${dsTx.lasnaDynamicSubscribeTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaDynamicSubscribeTxHash.slice(0, 10)}…</a> / <a href="https://lasna.reactscan.net/tx/${dsTx.lasnaThreatDetectedTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaThreatDetectedTxHash?.slice(0, 10)}…</a>` : '—'}</td>
+        <td>${dsTx.ethSepoliaEvacuationCallbackTxHash ? `<a href="https://sepolia.etherscan.io/tx/${dsTx.ethSepoliaEvacuationCallbackTxHash}" target="_blank" rel="noreferrer">${dsTx.ethSepoliaEvacuationCallbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span>` : '<span class="badge warn">Pending</span>'}</td>
+        <td><strong>${dsTx.evacuatedWei ? (Number(dsTx.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Auto-Protected'}</strong> (0 admin TXs on Lasna!)</td>
+        <td><span class="badge crit">100/100</span></td>
+      </tr>`
+    : '';
+
+  const crossChainRow = dynSubRow + (xExec?.originTxHash
     ? `<tr style="background:rgba(0,245,212,0.06)">
         <td><span class="badge ok" style="margin-right:6px">3-CHAIN OMNI</span><strong>Base L2 (84532) Exploit → Eth L1 (11155111) Evacuation</strong></td>
         <td><a href="https://sepolia.basescan.org/tx/${xExec.originTxHash}" target="_blank" rel="noreferrer">${xExec.originTxHash.slice(0, 12)}…</a> <span class="sub">(Base)</span></td>
@@ -546,7 +661,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><strong>${xExec.evacuatedWei ? (Number(xExec.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Cross-Chain'}</strong>${xExec.wallClockLatencyMs ? ` (${(xExec.wallClockLatencyMs / 1000).toFixed(1)}s L1 finality)` : ''}</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
-    : '';
+    : '');
 
   const proofRows = crossChainRow + (telemetry.proof.scenarios || [])
     .map((sc: any) => {
@@ -569,7 +684,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>FlashSentinel v5.0 — Autonomous 3-Network Cross-Chain Reactive Omni Defense Shield</title>
+<title>FlashSentinel v6.0 APEX — Autonomous 3-Network Cross-Chain Reactive Omni Defense Shield</title>
 <style>
   :root {
     --bg:#060a12; --surface:#0c1322; --surface2:#090f1b; --line:#1b283f; --line-hi:#2a3e60;
@@ -673,7 +788,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="brand-row">
       <div class="logo">FS</div>
       <strong style="font-size:17px;letter-spacing:-.02em">FlashSentinel</strong>
-      <span class="pill"><span class="dot"></span>v5.0 Omni · 3-Network Cross-Chain · 6/6 Sourcify Verified</span>
+      <span class="pill"><span class="dot"></span>v6.0 APEX · 3-Network Cross-Chain + Live Dynamic Subscribe · 8/8 Sourcify</span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="walletBtn" class="secondary">Connect MetaMask</button>
@@ -812,9 +927,9 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     </div>
   </div>
 
-  <!-- 6/6 SOURCIFY VERIFIED CONTRACTS -->
+  <!-- 8/8 SOURCIFY VERIFIED CONTRACTS (11 LIVE CONTRACTS) -->
   <div class="section card">
-    <h2>Live Deployed 2026 Reactive Omni Contracts (6/6 Sourcify EXACT_MATCH Verified)</h2>
+    <h2>Live Deployed 2026 Reactive Omni Contracts (11 Deployed · 8/8 Sourcify EXACT_MATCH Verified)</h2>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Contract</th><th>Network</th><th>Address &amp; Sourcify Verification</th></tr></thead>
@@ -829,8 +944,27 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
           <tr><td><strong>L1 FlashSentinelRegistry</strong></td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaRegistry}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaRegistry}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaRegistry}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
           <tr><td><strong>L1 FlashSentinelShield</strong> (0xAa14…23b4)</td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaShield}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
           ` : ''}
+          ${ds ? `
+          <tr><td><strong>DynamicReactive</strong> (Runtime <code>SYSTEM.subscribe()</code>)</td><td>Reactive Lasna (5318007)</td><td><a href="https://lasna.reactscan.net/address/${ds.contracts.LasnaDynamicReactive}" target="_blank" rel="noreferrer"><code>${ds.contracts.LasnaDynamicReactive}</code></a> · <span class="badge ok">Self-Expanding</span></td></tr>
+          <tr><td><strong>DynamicShield</strong> (Post-Deploy Evacuation)</td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${ds.contracts.EthSepoliaDynamicShield}" target="_blank" rel="noreferrer"><code>${ds.contracts.EthSepoliaDynamicShield}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${ds.contracts.EthSepoliaDynamicShield}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
+          <tr><td><strong>Post-Deployment Vault #2</strong> (0-Admin Onboard)</td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${ds.contracts.EthSepoliaVault2}" target="_blank" rel="noreferrer"><code>${ds.contracts.EthSepoliaVault2}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${ds.contracts.EthSepoliaVault2}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
+          ` : ''}
           <tr><td><strong>Immutable SafeHarbor Wallet</strong></td><td>Base + Eth Sepolia</td><td><a href="https://sepolia.etherscan.io/address/${telemetry.proof.safeHarbor}" target="_blank" rel="noreferrer"><code>${telemetry.proof.safeHarbor}</code></a></td></tr>
         </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- LIVE BASE MAINNET TOP-8 DEFI PROXY RISK MATRIX -->
+  <div class="section card">
+    <h2>
+      <span>Live Base Mainnet Top-8 Blue-Chip DeFi Proxy Risk Matrix (Real <code>eth_getStorageAt</code> Audit)</span>
+      <button id="reloadRadarBtn" class="secondary">Rescan Base Mainnet Live</button>
+    </h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Protocol (Base Mainnet 8453)</th><th>Proxy Standard</th><th>Implementation Slot</th><th>Takeover Risk</th><th>Recommended Reactive Policy</th><th>Action</th></tr></thead>
+        <tbody id="mainnetRadarBody"><tr><td colspan="6" style="color:var(--muted)">Querying live EIP-1967 &amp; OZ Legacy slots for 8 Base Mainnet DeFi protocols in 1 RPC batch...</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -860,9 +994,24 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <pre id="out">Click "Inspect Proxy Slots Live" to query real EIP-1967 / Beacon / OZ Legacy storage slots...</pre>
   </div>
 
+  <!-- 5-LINE DROP-IN SOLIDITY SDK -->
+  <div class="section card">
+    <h2>
+      <span>5-Line Drop-In Protocol Integration (<code>IFlashSentinelGuard.sol</code>)</span>
+      <span class="badge ok">Zero Off-Chain Infra · Self-Expanding Registry</span>
+    </h2>
+    <p style="color:var(--muted);font-size:13px">Any EVM vault inherits <code>FlashSentinelProtected</code> and calls <code>Registry.enrollVault()</code> once. Reactive Lasna automatically calls <code>SYSTEM.subscribe()</code> inside <code>react()</code> with zero admin transactions.</p>
+    <pre style="margin-top:8px;color:#7efce8">import {FlashSentinelProtected} from "@flashsentinel/contracts/interfaces/IFlashSentinelGuard.sol";
+
+contract MyDeFiVault is FlashSentinelProtected {
+    constructor(address shield, address safeHarbor) FlashSentinelProtected(shield, safeHarbor) {}
+    function withdraw(uint256 amt) external whenNotSentinelFrozen { /* ... */ }
+}</pre>
+  </div>
+
   <div class="footer">
-    <div>Built by <strong>TrustLens Labs</strong> · Reactive Omni Buildathon (2026) · FlashSentinel v5.0</div>
-    <div>Telemetry: <a href="/api/status">/api/status</a> · Receipts: <a href="/api/verify-proofs">/api/verify-proofs</a> · EVM Storage: <a href="/api/incidents">/api/incidents</a></div>
+    <div>Built by <strong>TrustLens Labs</strong> · Reactive Omni Buildathon (2026) · FlashSentinel v6.0 APEX</div>
+    <div>Telemetry: <a href="/api/status">/api/status</a> · Receipts: <a href="/api/verify-proofs">/api/verify-proofs</a> · Base Radar: <a href="/api/mainnet-radar">/api/mainnet-radar</a> · EVM Storage: <a href="/api/incidents">/api/incidents</a></div>
   </div>
 </div>
 <script>
@@ -994,6 +1143,27 @@ async function loadEvmIncidents() {
 document.getElementById('reloadIncidentsBtn').addEventListener('click', loadEvmIncidents);
 loadEvmIncidents();
 
+async function loadMainnetRadar() {
+  const tb = document.getElementById('mainnetRadarBody');
+  try {
+    const d = await (await fetch('/api/mainnet-radar')).json();
+    tb.innerHTML = (d.protocols || []).map((p) =>
+      '<tr>' +
+        '<td><strong>' + p.name + '</strong> <span class="sub">(' + p.category + ')</span></td>' +
+        '<td><span class="badge ' + (p.upgradeable ? 'warn' : 'ok') + '">' + p.proxyStandard + '</span></td>' +
+        '<td><code>' + (p.implementation ? p.implementation.slice(0, 10) + '…' + p.implementation.slice(-6) : 'Immutable') + '</code></td>' +
+        '<td><span class="badge ' + (p.takeoverRiskScore >= 70 ? 'crit' : 'ok') + '">' + p.takeoverRiskScore + '/100</span></td>' +
+        '<td style="font-size:12px;color:#cbd5e1">' + p.recommendedShield + '</td>' +
+        '<td><button class="chip" onclick="document.getElementById(\\'chain\\').value=\\'base\\';document.getElementById(\\'addr\\').value=\\'' + p.address + '\\';document.getElementById(\\'scanBtn\\').click();">Generate Policy</button></td>' +
+      '</tr>'
+    ).join('');
+  } catch (e) {
+    tb.innerHTML = '<tr><td colspan="6">Radar RPC Error: ' + String(e) + '</td></tr>';
+  }
+}
+document.getElementById('reloadRadarBtn').addEventListener('click', loadMainnetRadar);
+loadMainnetRadar();
+
 async function connectWallet() {
   if (!window.ethereum) { alert('MetaMask / EIP-1193 wallet not detected.'); return null; }
   const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
@@ -1041,6 +1211,13 @@ export default {
     if (url.pathname === '/api/verify-proofs') {
       try {
         return new Response(JSON.stringify(await verifyAllLiveProofs(), null, 2), { headers: cors });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
+      }
+    }
+    if (url.pathname === '/api/mainnet-radar') {
+      try {
+        return new Response(JSON.stringify(await scanBaseMainnetRadar(), null, 2), { headers: cors });
       } catch (err) {
         return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
       }

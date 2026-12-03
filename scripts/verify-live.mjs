@@ -50,6 +50,15 @@ if (proof.crossChainProof?.contracts) {
   );
 }
 
+if (proof.dynamicSubscribeProof?.contracts) {
+  const dc = proof.dynamicSubscribeProof.contracts;
+  contractChecks.push(
+    ['DynamicReactive (Lasna Omni 5318007)', LASNA_RPCS, dc.LasnaDynamicReactive],
+    ['Vault #2 Post-Deploy (Eth 11155111)', ETH_RPCS, dc.EthSepoliaVault2],
+    ['DynamicShield (Eth Sepolia 11155111)', ETH_RPCS, dc.EthSepoliaDynamicShield]
+  );
+}
+
 const codes = await Promise.all(contractChecks.map(([, rpcs, addr]) => rpc(rpcs, 'eth_getCode', [addr, 'latest'])));
 contractChecks.forEach(([name], idx) => {
   const code = codes[idx];
@@ -85,6 +94,24 @@ if (proof.crossChainProof?.execution?.originTxHash) {
   for (const [label, rpcs, hash] of xHops) {
     const rec = await rpc(rpcs, 'eth_getTransactionReceipt', [hash]);
     if (!rec || rec.status !== '0x1') throw new Error(`Cross-chain TX failed: ${label} ${hash}`);
+    checked += 1;
+    console.log(`  [PASS] ${label.padEnd(22)} ${hash.slice(0, 14)}... block #${parseInt(rec.blockNumber, 16)} gas=${parseInt(rec.gasUsed, 16)} status=0x1`);
+  }
+}
+
+if (proof.dynamicSubscribeProof?.transactions?.enrollVault2TxHash) {
+  const dt = proof.dynamicSubscribeProof.transactions;
+  console.log(`\nScenario: Zero-Admin Dynamic Runtime SYSTEM.subscribe() in react() on Vault #2`);
+  const dHops = [
+    ['Enroll Vault #2 (Eth)', ETH_RPCS, dt.enrollVault2TxHash],
+    ...(dt.lasnaDynamicSubscribeTxHash ? [['Auto-Subscribe (Lasna)', LASNA_RPCS, dt.lasnaDynamicSubscribeTxHash]] : []),
+    ...(dt.vault2AttackTxHash ? [['Attack Vault #2 (Eth)', ETH_RPCS, dt.vault2AttackTxHash]] : []),
+    ...(dt.lasnaThreatDetectedTxHash ? [['Detect Threat (Lasna)', LASNA_RPCS, dt.lasnaThreatDetectedTxHash]] : []),
+    ...(dt.ethSepoliaEvacuationCallbackTxHash ? [['Evacuate Vault #2 (Eth)', ETH_RPCS, dt.ethSepoliaEvacuationCallbackTxHash]] : []),
+  ];
+  for (const [label, rpcs, hash] of dHops) {
+    const rec = await rpc(rpcs, 'eth_getTransactionReceipt', [hash]);
+    if (!rec || rec.status !== '0x1') throw new Error(`Dynamic-sub TX failed: ${label} ${hash}`);
     checked += 1;
     console.log(`  [PASS] ${label.padEnd(22)} ${hash.slice(0, 14)}... block #${parseInt(rec.blockNumber, 16)} gas=${parseInt(rec.gasUsed, 16)} status=0x1`);
   }

@@ -19,7 +19,7 @@ jobs:
         run: npm test
       - name: Install Foundry & Run Native Solidity Fuzz/Unit Suite (FlashSentinel.t.sol)
         uses: foundry-rs/foundry-toolchain@v1
-      - name: Run Forge Test (-vvv)
-        run: forge test -vvv
-      - name: Verify 4/4 Live Contracts & 11/11 3-Hop Receipts on Base Sepolia + Lasna Omni
+      - name: Run Forge Test (-vvv --gas-report)
+        run: forge test -vvv --gas-report
+      - name: Verify All Live Contracts & Multi-Chain Receipts on Base Sepolia + Lasna Omni + Eth Sepolia
         run: npm run verify:live

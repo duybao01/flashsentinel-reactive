@@ -130,5 +130,28 @@
       "ethVaultFrozen": true,
       "safeHarborSepoliaWei": "500000000000000"
     }
+  },
+  "dynamicSubscribeProof": {
+    "provedAt": "2026-12-03T04:05:28.447Z",
+    "description": "Zero-Admin Self-Expanding Protocol: Vault #2 deployed AFTER Reactive contract -> enrolled via Registry -> Lasna dynamically called SYSTEM.subscribe() inside react() -> Vault #2 attacked & autonomously evacuated!",
+    "chainId": 11155111,
+    "contracts": {
+      "LasnaDynamicReactive": "0x7B886f0Ad368baf5Ec5BC466d82bEa791cA9b121",
+      "EthSepoliaDynamicShield": "0x1aB816Aed6c9d8a8Ad6Fae3484Fe5aaaA8f3CAce",
+      "EthSepoliaVault2": "0x7B886f0Ad368baf5Ec5BC466d82bEa791cA9b121"
+    },
+    "transactions": {
+      "enrollVault2TxHash": "0x0d500fd763d69d114976658eafb445b6c26e68101d81c5692a166ef055f88a63",
+      "enrollVault2Block": 12260863,
+      "lasnaDynamicSubscribeTxHash": "0x650c417d8be246ea9bc7ba6231e5fba99a1d4bac7a7ad0cbb5d2399a6afeacdc",
+      "lasnaDynamicSubscribeBlock": 9826196,
+      "vault2AttackTxHash": "0x0cc5207b6bcee9a447923130b2ac4aaaeb7afb306cf61a5d51dc788e60613f02",
+      "vault2AttackBlock": 12260864,
+      "lasnaThreatDetectedTxHash": "0xb0b9b93d6c7665b70d724cb3bfe167b1541ddb8ba46d46658ee50e542d6e5a5f",
+      "ethSepoliaEvacuationCallbackTxHash": "0xcea5bae3924ed67fb452bd0e15cd3da1404a826f1040e6a8187c5f9e2dcc13c4",
+      "wallClockLatencyMs": 12007,
+      "evacuatedWei": "300000000000000",
+      "vault2Frozen": true
+    }
   }
 }

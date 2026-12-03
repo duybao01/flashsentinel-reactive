@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.29;
+
+/// @title IFlashSentinelGuard
+/// @notice Drop-in 5-line interface for any EVM DeFi protocol (Base, Ethereum, Unichain)
+///         to integrate autonomous Reactive Omni sub-second proxy & drain protection.
+interface IFlashSentinelGuard {
+    event EmergencyFrozenAndEvacuated(
+        bytes32 indexed incidentId,
+        address indexed safeHarbor,
+        uint256 evacuatedWei,
+        uint64 timestamp
+    );
+
+    function sentinelShield() external view returns (address);
+    function frozen() external view returns (bool);
+    function lastThreatEventTimestamp() external view returns (uint64);
+    function emergencyFreezeAndEvacuate(
+        address payable safeHarbor,
+        bytes32 incidentId
+    ) external returns (uint256 evacuatedWei);
+}
+
+/// @title FlashSentinelProtected
+/// @notice Lightweight abstract mixin any DeFi Vault can inherit to opt into FlashSentinel
+///         autonomous evacuation via FlashSentinelRegistry + Reactive Lasna Omni.
+abstract contract FlashSentinelProtected is IFlashSentinelGuard {
+    address public override sentinelShield;
+    bool public override frozen;
+    uint64 public override lastThreatEventTimestamp;
+
+    modifier onlySentinelShield() {
+        require(msg.sender == sentinelShield, "ONLY_FLASH_SENTINEL_SHIELD");
+        _;
+    }
+
+    modifier whenSentinelActive() {
+        require(!frozen, "FLASH_SENTINEL_VAULT_FROZEN");
+        _;
+    }
+
+    function _setSentinelShield(address shield_) internal {
+        require(shield_ != address(0), "ZERO_SHIELD");
+        sentinelShield = shield_;
+    }
+}
