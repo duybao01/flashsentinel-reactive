@@ -19,15 +19,16 @@ const embedded = {
   safeHarbor: proof.safeHarbor,
   contracts: proof.contracts,
   scenarios: proof.scenarios,
+  crossChainProof: proof.crossChainProof || null,
 };
 
 const src = fs.readFileSync(workerSrcPath, 'utf8');
 const updated = src.replace(
-  /const LIVE_PROOF:[\s\S]*?\n\} = \{[\s\S]*?\n\};/,
+  /const LIVE_PROOF(?::\s*[\s\S]*?)?\s*=\s*\{[\s\S]*?\n\};/,
   `const LIVE_PROOF: any = ${JSON.stringify(embedded, null, 2)};`
 );
 if (updated === src) {
   throw new Error('Could not find LIVE_PROOF block in dashboard-worker/src/index.ts');
 }
 fs.writeFileSync(workerSrcPath, updated, 'utf8');
-console.log('Synced deployments/live-proof.json into dashboard-worker/src/index.ts!');
+console.log('Synced deployments/live-proof.json (including crossChainProof) into dashboard-worker/src/index.ts!');

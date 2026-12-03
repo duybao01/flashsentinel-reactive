@@ -211,6 +211,38 @@ contract FlashSentinelTest {
         require(mockSys.subscriptionCount() == beforeSubs + 3, "EXPECTED_3_DYNAMIC_SUBS");
     }
 
+    function testCrossChainVaultRoutingEvacuatesCompanionL1Treasury() public {
+        MonitoredDeFiVault l1Treasury = new MonitoredDeFiVault{ value: 5 ether }(initialImpl, initialAdmin);
+        registry.enrollVault(address(l1Treasury), safeHarbor, allowlistedImpl, 2500);
+        l1Treasury.setSentinelShield(address(shield));
+        reactive.setCrossChainTargetVault(address(vault), address(l1Treasury));
+
+        IReactive.LogRecord memory rec = IReactive.LogRecord({
+            chainId: BASE_SEPOLIA,
+            contractAddress: address(vault),
+            topic0: reactive.TOPIC_UPGRADED(),
+            topic1: uint256(uint160(maliciousImpl)),
+            topic2: 0,
+            topic3: 0,
+            data: "",
+            blockNumber: 9,
+            opCode: 0,
+            blockHash: 0,
+            txHash: uint256(keccak256("cross-chain-l2-to-l1")),
+            logIndex: 0
+        });
+        mockSys.deliver(payable(address(reactive)), rec);
+        require(mockSys.callbackCount() == 1, "EXPECTED_CROSS_CHAIN_CALLBACK");
+
+        (, , , bytes memory rawPayload) = mockSys.lastCallback();
+        bytes memory stamped = _stampReactiveSender(rawPayload, address(reactive));
+        vm.warp(block.timestamp + 2);
+        mockProxy.forward(address(shield), stamped);
+
+        require(l1Treasury.frozen(), "L1_TREASURY_NOT_FROZEN");
+        require(safeHarbor.balance == 5 ether, "L1_TREASURY_NOT_EVACUATED");
+    }
+
     function testFuzzRapidDrainThreshold(uint16 drainBps) public {
         if (drainBps == 0 || drainBps > 10000) return;
         IReactive.LogRecord memory rec = IReactive.LogRecord({

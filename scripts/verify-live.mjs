@@ -6,59 +6,88 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const proofPath = path.resolve(__dirname, '..', 'deployments', 'live-proof.json');
 const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
 
-async function rpc(url, method, params = []) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
-  const data = await res.json();
-  if (data.error) throw new Error(data.error.message || 'RPC error');
-  return data.result;
+const BASE_RPCS = ['https://base-sepolia-rpc.publicnode.com', 'https://base-sepolia.drpc.org', 'https://sepolia.base.org'];
+const ETH_RPCS = ['https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.drpc.org'];
+const LASNA_RPCS = ['https://lasna-rpc.rnk.dev/'];
+
+async function rpc(urls, method, params = []) {
+  let lastErr;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message || 'RPC error');
+      return data.result;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
 }
 
-const BASE = proof.network.originRpc;
-const LASNA = proof.network.reactiveRpc;
+console.log('=== FlashSentinel v5.0 Live 3-Network On-Chain Verifier (Base Sepolia <-> Lasna Omni <-> Eth Sepolia) ===\n');
 
-console.log('=== FlashSentinel Live On-Chain Verifier (Base Sepolia <-> Reactive Lasna Omni) ===\n');
+const contractChecks = [
+  ['MonitoredDeFiVault (Base Sepolia 84532)', BASE_RPCS, proof.contracts.MonitoredDeFiVault],
+  ['FlashSentinelRegistry (Base Sepolia 84532)', BASE_RPCS, proof.contracts.FlashSentinelRegistry],
+  ['FlashSentinelShield (Base Sepolia 84532)', BASE_RPCS, proof.contracts.FlashSentinelShield],
+  ['FlashSentinelReactive (Lasna Omni 5318007)', LASNA_RPCS, proof.contracts.FlashSentinelReactive],
+];
 
-const [codeVault, codeRegistry, codeShield, codeReactive] = await Promise.all([
-  rpc(BASE, 'eth_getCode', [proof.contracts.MonitoredDeFiVault, 'latest']),
-  rpc(BASE, 'eth_getCode', [proof.contracts.FlashSentinelRegistry, 'latest']),
-  rpc(BASE, 'eth_getCode', [proof.contracts.FlashSentinelShield, 'latest']),
-  rpc(LASNA, 'eth_getCode', [proof.contracts.FlashSentinelReactive, 'latest']),
-]);
+if (proof.crossChainProof?.contracts) {
+  const xc = proof.crossChainProof.contracts;
+  contractChecks.push(
+    ['CrossChainReactive (Lasna Omni 5318007)', LASNA_RPCS, xc.LasnaCrossChainReactive],
+    ['L1 TreasuryVault (Eth Sepolia 11155111)', ETH_RPCS, xc.EthSepoliaTreasuryVault],
+    ['L1 Registry (Eth Sepolia 11155111)', ETH_RPCS, xc.EthSepoliaRegistry],
+    ['L1 Shield (Eth Sepolia 11155111)', ETH_RPCS, xc.EthSepoliaShield]
+  );
+}
 
-for (const [name, code] of [
-  ['MonitoredDeFiVault (Base Sepolia)', codeVault],
-  ['FlashSentinelRegistry (Base Sepolia)', codeRegistry],
-  ['FlashSentinelShield (Base Sepolia)', codeShield],
-  ['FlashSentinelReactive (Lasna Omni)', codeReactive],
-]) {
+const codes = await Promise.all(contractChecks.map(([, rpcs, addr]) => rpc(rpcs, 'eth_getCode', [addr, 'latest'])));
+contractChecks.forEach(([name], idx) => {
+  const code = codes[idx];
   const bytes = code && code !== '0x' ? (code.length - 2) / 2 : 0;
   if (bytes === 0) throw new Error(`Contract missing bytecode: ${name}`);
-  console.log(`  [PASS] ${name.padEnd(40)} ${bytes} bytes deployed`);
-}
+  console.log(`  [PASS] ${name.padEnd(44)} ${bytes} bytes deployed`);
+});
 
 let checked = 0;
 for (const s of proof.scenarios) {
   const hops = [
-    ['Origin (Base)', BASE, s.originTxHash],
-    ['Reactive (Lasna)', LASNA, s.reactiveTxHash],
-    ...(s.callbackTxHash ? [['Callback (Base)', BASE, s.callbackTxHash]] : []),
+    ['Origin (Base)', BASE_RPCS, s.originTxHash],
+    ['Reactive (Lasna)', LASNA_RPCS, s.reactiveTxHash],
+    ...(s.callbackTxHash ? [['Callback (Base)', BASE_RPCS, s.callbackTxHash]] : []),
   ];
   console.log(`\nScenario: ${s.label}`);
-  for (const [label, url, hash] of hops) {
-    const rec = await rpc(url, 'eth_getTransactionReceipt', [hash]);
-    if (!rec || rec.status !== '0x1') {
-      throw new Error(`TX failed or missing: ${label} ${hash}`);
-    }
+  for (const [label, rpcs, hash] of hops) {
+    const rec = await rpc(rpcs, 'eth_getTransactionReceipt', [hash]);
+    if (!rec || rec.status !== '0x1') throw new Error(`TX failed or missing: ${label} ${hash}`);
     checked += 1;
-    console.log(
-      `  [PASS] ${label.padEnd(18)} ${hash.slice(0, 14)}... block #${parseInt(rec.blockNumber, 16)} gas=${parseInt(rec.gasUsed, 16)} status=0x1`
-    );
+    console.log(`  [PASS] ${label.padEnd(22)} ${hash.slice(0, 14)}... block #${parseInt(rec.blockNumber, 16)} gas=${parseInt(rec.gasUsed, 16)} status=0x1`);
   }
 }
 
-console.log(`\nALL CHECKS PASSED: 4/4 deployed contracts + ${checked}/${checked} live 3-hop TX receipts confirmed on-chain!`);
+if (proof.crossChainProof?.execution?.originTxHash) {
+  const ex = proof.crossChainProof.execution;
+  console.log(`\nScenario: ${ex.label}`);
+  const xHops = [
+    ['Origin (Base 84532)', BASE_RPCS, ex.originTxHash],
+    ...(ex.reactiveTxHash ? [['Reactive (Lasna 5318007)', LASNA_RPCS, ex.reactiveTxHash]] : []),
+    ...(ex.callbackTxHash ? [['Callback (Eth 11155111)', ETH_RPCS, ex.callbackTxHash]] : []),
+  ];
+  for (const [label, rpcs, hash] of xHops) {
+    const rec = await rpc(rpcs, 'eth_getTransactionReceipt', [hash]);
+    if (!rec || rec.status !== '0x1') throw new Error(`Cross-chain TX failed: ${label} ${hash}`);
+    checked += 1;
+    console.log(`  [PASS] ${label.padEnd(22)} ${hash.slice(0, 14)}... block #${parseInt(rec.blockNumber, 16)} gas=${parseInt(rec.gasUsed, 16)} status=0x1`);
+  }
+}
+
+console.log(`\nALL CHECKS PASSED: ${contractChecks.length}/${contractChecks.length} deployed contracts + ${checked}/${checked} live 3-hop TX receipts confirmed across 3 networks!`);

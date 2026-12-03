@@ -121,6 +121,7 @@ contract FlashSentinelShield is AbstractCallback {
             incidentId
         );
 
+        uint64 refTs = originTs > 0 ? originTs : reactiveTimestamp;
         _recordIncident(
             IncidentRecord({
                 incidentId: incidentId,
@@ -131,7 +132,7 @@ contract FlashSentinelShield is AbstractCallback {
                 originTimestamp: originTs,
                 reactiveTimestamp: reactiveTimestamp,
                 callbackTimestamp: nowTs,
-                endToEndSeconds: (originTs > 0 && nowTs >= originTs) ? (nowTs - originTs) : 0,
+                endToEndSeconds: (refTs > 0 && nowTs >= refTs) ? (nowTs - refTs) : 0,
                 evacuatedWei: evacuatedWei,
                 evidenceHash: evidenceHash
             })

@@ -88,5 +88,47 @@
       "endToEndSeconds": 1,
       "evacuatedWei": "1000000000000"
     }
-  ]
+  ],
+  "crossChainProof": {
+    "deployedAt": "2026-12-03T03:12:40.424Z",
+    "route": "Base Sepolia (84532) -> Reactive Lasna Omni (5318007) -> Ethereum Sepolia (11155111)",
+    "originChainId": 84532,
+    "destinationChainId": 11155111,
+    "ethSepoliaCallbackProxy": "0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4",
+    "contracts": {
+      "BaseOriginVault": "0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2",
+      "LasnaCrossChainReactive": "0x71EEf54619A98081AC8e93813C863F177DA0c74e",
+      "EthSepoliaRegistry": "0xb1675E0baACF52D672E3b95eE6630F3d039150F9",
+      "EthSepoliaTreasuryVault": "0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB",
+      "EthSepoliaShield": "0xC57642bA1820924501129f663FB30B4546844768"
+    },
+    "sourcifyVerified": {
+      "vault": true,
+      "registry": true,
+      "shield": false
+    },
+    "execution": {
+      "id": "cross-chain-base-to-sepolia",
+      "label": "TRUE Cross-Chain: Base Sepolia (84532) Proxy Exploit -> Eth Sepolia (11155111) L1 Treasury Evacuation",
+      "originChain": "Base Sepolia (84532)",
+      "destinationChain": "Ethereum Sepolia (11155111)",
+      "originTxHash": "0xdda6efbbfdedefcb4eeb66f90f6d12a5bfb78878487e03322541ea732dccc789",
+      "originBlockNumber": 66728402,
+      "reactiveTxHash": "0xfb2ae1abad4df78c7880ac5c492155c3f407cf449c72a988b7d7904bb6944b01",
+      "reactiveBlockNumber": 9823302,
+      "callbackTxHash": "0x530fbc5518f01a635e4cf6f926a053fcf7f919e3abdcc052367927b491d2048e",
+      "callbackBlockNumber": 12260628,
+      "wallClockLatencyMs": 9359,
+      "incidentId": "0x8976a50c822485393f31b56f713ef43e234a8288c8fb8289bdb3f6842ede6350",
+      "threatType": 1,
+      "threatScore": 100,
+      "originTimestamp": 1796267549,
+      "reactiveTimestamp": 1796267549,
+      "callbackTimestamp": 1796267556,
+      "endToEndSeconds": 7,
+      "evacuatedWei": "500000000000000",
+      "ethVaultFrozen": true,
+      "safeHarborSepoliaWei": "500000000000000"
+    }
+  }
 }

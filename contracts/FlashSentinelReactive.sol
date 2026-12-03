@@ -14,7 +14,7 @@ import { AbstractReactive } from "@reactive/src/base/AbstractReactive.sol";
 ///         vaults right inside `react()`, ignores allowlisted upgrades (zero false positives),
 ///         and dispatches immediate evacuation callbacks to `FlashSentinelShield`.
 contract FlashSentinelReactive is AbstractReactive {
-    uint64 public constant CALLBACK_GAS_LIMIT = 800_000;
+    uint64 public constant CALLBACK_GAS_LIMIT = 2_000_000;
 
     // Canonical topic0 hashes
     uint256 public constant TOPIC_UPGRADED =
@@ -61,6 +61,7 @@ contract FlashSentinelReactive is AbstractReactive {
     );
 
     event ShieldAddressUpdated(address indexed oldShield, address indexed newShield);
+    event CrossChainRouteSet(address indexed originVault, address indexed destinationVault);
 
     address public owner;
     uint256 public immutable originChainId;
@@ -71,6 +72,8 @@ contract FlashSentinelReactive is AbstractReactive {
     // Unified single-layer Reactive Omni state
     mapping(address => MonitoredPolicy) public policies;
     mapping(address => mapping(address => bool)) public allowlistedImpls;
+    // Optional cross-chain vault routing (e.g. Base Sepolia L2 vault -> Ethereum Sepolia L1 treasury)
+    mapping(address => address) public crossChainTargetVault;
     uint256 public evaluatedLogs;
     uint256 public callbacksRequested;
     uint256 public benignIgnored;
@@ -129,12 +132,20 @@ contract FlashSentinelReactive is AbstractReactive {
         _subscribeVaultInternal(_primaryVault);
     }
 
-    /// @notice Sets the deployed Base Sepolia `FlashSentinelShield` callback recipient address.
+    /// @notice Sets the deployed destination `FlashSentinelShield` callback recipient address.
     function setShieldAddress(address _shieldAddress) external onlyOwner {
         require(_shieldAddress != address(0), "ZERO_SHIELD");
         address old = shieldAddress;
         shieldAddress = _shieldAddress;
         emit ShieldAddressUpdated(old, _shieldAddress);
+    }
+
+    /// @notice Maps an origin-chain monitored vault to a companion vault on `destinationChainId`
+    ///         (enabling true multi-chain evacuation, e.g., Base Sepolia L2 exploit -> Eth Sepolia L1 freeze).
+    function setCrossChainTargetVault(address originVault, address destinationVault) external onlyOwner {
+        require(originVault != address(0) && destinationVault != address(0), "ZERO_VAULT");
+        crossChainTargetVault[originVault] = destinationVault;
+        emit CrossChainRouteSet(originVault, destinationVault);
     }
 
     /// @notice Manually subscribe an additional vault on Reactive Omni.
@@ -255,12 +266,16 @@ contract FlashSentinelReactive is AbstractReactive {
         callbacksRequested += 1;
         emit ThreatClassified(incidentId, vault, threatType, threatScore, true, reactiveTimestamp);
 
+        address targetDestVault = crossChainTargetVault[vault] != address(0)
+            ? crossChainTargetVault[vault]
+            : vault;
+
         // Reactive Omni replaces the first 160 bits (address(0)) with address(this) before delivering
         bytes memory payload = abi.encodeWithSignature(
             "executeMitigation(address,bytes32,address,uint8,uint8,uint64,bytes32)",
             address(0),
             incidentId,
-            vault,
+            targetDestVault,
             threatType,
             threatScore,
             reactiveTimestamp,
