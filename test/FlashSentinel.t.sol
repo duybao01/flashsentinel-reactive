@@ -278,8 +278,24 @@ contract FlashSentinelTest {
         uint256 shieldBefore = address(shield).balance;
         uint256 safeBefore = safeHarbor.balance;
 
+        // Deliver VaultEnrolled to reactive so it dynamically subscribes & activates policy in react()
+        IReactive.LogRecord memory enrollRec = IReactive.LogRecord({
+            chainId: BASE_SEPOLIA,
+            contractAddress: address(registry),
+            topic0: reactive.TOPIC_VAULT_ENROLLED(),
+            topic1: uint256(uint160(address(fuzzedVault))),
+            topic2: uint256(uint160(safeHarbor)),
+            topic3: 0,
+            data: abi.encode(allowlistedImpl, uint16(2500), uint64(block.timestamp)),
+            blockNumber: 11,
+            opCode: 0,
+            blockHash: 0,
+            txHash: uint256(keccak256(abi.encodePacked("fuzz-enroll", amount))),
+            logIndex: 0
+        });
+        mockSys.deliver(payable(address(reactive)), enrollRec);
+
         fuzzedVault.upgradeTo(maliciousImpl);
-        reactive.subscribeVault(address(fuzzedVault));
         IReactive.LogRecord memory rec = IReactive.LogRecord({
             chainId: BASE_SEPOLIA,
             contractAddress: address(fuzzedVault),
