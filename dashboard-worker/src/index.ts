@@ -1,10 +1,20 @@
 export interface Env {}
 
-const BASE_SEPOLIA_RPC = 'https://sepolia.base.org';
-const BASE_MAINNET_RPC = 'https://base-mainnet.public.blastapi.io';
+const BASE_SEPOLIA_RPCS = [
+  'https://base-sepolia-rpc.publicnode.com',
+  'https://base-sepolia.drpc.org',
+  'https://sepolia.base.org',
+];
+const BASE_SEPOLIA_RPC = BASE_SEPOLIA_RPCS[0];
+const BASE_MAINNET_RPCS = [
+  'https://base-rpc.publicnode.com',
+  'https://mainnet.base.org',
+  'https://base.drpc.org',
+];
+const BASE_MAINNET_RPC = BASE_MAINNET_RPCS[0];
 const UNICHAIN_SEPOLIA_RPC = 'https://sepolia.unichain.org';
 const UNICHAIN_MAINNET_RPC = 'https://mainnet.unichain.org';
-const ETH_MAINNET_RPC = 'https://rpc.mevblocker.io';
+const ETH_MAINNET_RPC = 'https://ethereum-rpc.publicnode.com';
 const LASNA_RPC = 'https://lasna-rpc.rnk.dev/';
 
 const EIP1967_IMPL_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
@@ -106,30 +116,50 @@ const LIVE_PROOF: any = {
   ]
 };
 
-async function rpcCall(url: string, method: string, params: unknown[] = []): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-  const data: any = await res.json();
-  if (data.error) throw new Error(data.error.message || 'RPC error');
-  return data.result;
+async function rpcCall(urlOrList: string | string[], method: string, params: unknown[] = []): Promise<any> {
+  const urls = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
+  let lastErr: any = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+      const data: any = await res.json();
+      if (data.error) throw new Error(data.error.message || 'RPC error');
+      return data.result;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('All RPC endpoints failed');
 }
 
-async function rpcBatch(url: string, calls: Array<{ method: string; params: unknown[] }>): Promise<any[]> {
+async function rpcBatch(urlOrList: string | string[], calls: Array<{ method: string; params: unknown[] }>): Promise<any[]> {
+  const urls = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
   const payload = calls.map((c, i) => ({ jsonrpc: '2.0', id: i + 1, method: c.method, params: c.params }));
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error(`RPC batch HTTP ${res.status}`);
-  const arr: any = await res.json();
-  if (!Array.isArray(arr)) throw new Error('Invalid batch response');
-  arr.sort((a, b) => a.id - b.id);
-  return arr.map((item) => item.result ?? null);
+  let lastErr: any = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!res.ok) throw new Error(`RPC batch HTTP ${res.status}`);
+      const arr: any = await res.json();
+      if (!Array.isArray(arr)) throw new Error('Invalid batch response');
+      arr.sort((a, b) => a.id - b.id);
+      return arr.map((item) => item.result ?? null);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('All RPC batch endpoints failed');
 }
 
 function slotToAddress(hex: string | null): string | null {
@@ -175,10 +205,10 @@ function encodeEnrollVaultCalldata(vault: string, safeHarbor: string, allowliste
   );
 }
 
-function chainRpc(chain: string): { rpc: string; chainId: number; label: string; blockTimeMs: number } {
+function chainRpc(chain: string): { rpc: string | string[]; chainId: number; label: string; blockTimeMs: number } {
   switch (chain) {
     case 'base-sepolia':
-      return { rpc: BASE_SEPOLIA_RPC, chainId: 84532, label: 'Base Sepolia', blockTimeMs: 200 };
+      return { rpc: BASE_SEPOLIA_RPCS, chainId: 84532, label: 'Base Sepolia', blockTimeMs: 200 };
     case 'unichain-sepolia':
       return { rpc: UNICHAIN_SEPOLIA_RPC, chainId: 1301, label: 'Unichain Sepolia', blockTimeMs: 1000 };
     case 'unichain':
@@ -186,7 +216,7 @@ function chainRpc(chain: string): { rpc: string; chainId: number; label: string;
     case 'ethereum':
       return { rpc: ETH_MAINNET_RPC, chainId: 1, label: 'Ethereum Mainnet', blockTimeMs: 12000 };
     default:
-      return { rpc: BASE_MAINNET_RPC, chainId: 8453, label: 'Base Mainnet', blockTimeMs: 200 };
+      return { rpc: BASE_MAINNET_RPCS, chainId: 8453, label: 'Base Mainnet', blockTimeMs: 200 };
   }
 }
 
@@ -273,7 +303,7 @@ async function inspectProxy(chain: string, address: string) {
 async function getNetworkTelemetry() {
   const c = LIVE_PROOF.contracts;
   const [baseBatch, lasnaBatch, uniBlockHex] = await Promise.all([
-    rpcBatch(BASE_SEPOLIA_RPC, [
+    rpcBatch(BASE_SEPOLIA_RPCS, [
       { method: 'eth_blockNumber', params: [] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelShield, data: SEL_INCIDENT_COUNT }, 'latest'] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelRegistry, data: SEL_ENROLLED_COUNT }, 'latest'] },
@@ -295,10 +325,11 @@ async function getNetworkTelemetry() {
   const [lasnaBlockHex, evalLogsHex, cbReqHex, benignHex, reactiveBalHex] = lasnaBatch;
 
   return {
-    version: '3.0.0-omni',
+    version: '4.0.0-omni',
     baseSepolia: {
       chainId: 84532,
       rpc: BASE_SEPOLIA_RPC,
+      failoverRpcs: BASE_SEPOLIA_RPCS.length,
       blockTimeMs: 200,
       callbackProxy: '0x476F44b11F5C942c58f4c8E3d0300E5710743585',
       latestBlock: hexToDec(baseBlockHex),
@@ -338,7 +369,7 @@ async function getNetworkTelemetry() {
 
 async function readOnChainIncidents() {
   const shield = LIVE_PROOF.contracts.FlashSentinelShield;
-  const countHex = await rpcCall(BASE_SEPOLIA_RPC, 'eth_call', [{ to: shield, data: SEL_INCIDENT_COUNT }, 'latest']);
+  const countHex = await rpcCall(BASE_SEPOLIA_RPCS, 'eth_call', [{ to: shield, data: SEL_INCIDENT_COUNT }, 'latest']);
   const count = Math.min(20, hexToDec(countHex) || 0);
   if (count === 0) return { shield, count: 0, incidents: [] };
 
@@ -346,7 +377,7 @@ async function readOnChainIncidents() {
     method: 'eth_call',
     params: [{ to: shield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
   }));
-  const rawList = await rpcBatch(BASE_SEPOLIA_RPC, calls);
+  const rawList = await rpcBatch(BASE_SEPOLIA_RPCS, calls);
   const typeNames: Record<number, string> = {
     1: 'EIP-1967 Proxy Upgrade',
     2: 'ProxyAdmin Takeover',
@@ -398,7 +429,7 @@ async function verifyAllLiveProofs() {
   }
 
   const [baseReceipts, lasnaReceipts] = await Promise.all([
-    rpcBatch(BASE_SEPOLIA_RPC, baseCalls),
+    rpcBatch(BASE_SEPOLIA_RPCS, baseCalls),
     rpcBatch(LASNA_RPC, lasnaCalls),
   ]);
 
@@ -452,7 +483,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>FlashSentinel v2.0 — Sub-Second Reactive Omni Proxy &amp; Liquidity Evacuation Shield</title>
+<title>FlashSentinel v4.0 — Sub-Second Reactive Omni Proxy &amp; Liquidity Evacuation Shield</title>
 <style>
   :root { --bg:#070d19; --card:#0e1729; --line:#1e293b; --accent:#14dcb2; --cyan:#38bdf8; --warn:#f59e0b; --crit:#f43f5e; --text:#f1f5f9; --muted:#94a3b8; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -505,7 +536,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <body>
 <div class="wrap">
   <div class="top-bar">
-    <span class="pill"><span class="dot"></span>Reactive Omni Buildathon v2.0 · Every Second Counts Track</span>
+    <span class="pill"><span class="dot"></span>Reactive Omni Buildathon v4.0 · Every Second Counts Track · 3/3 Sourcify Verified</span>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="walletBtn" class="secondary">Connect MetaMask (Base Sepolia)</button>
       <a href="https://github.com/duybao01/flashsentinel-reactive" target="_blank" rel="noreferrer" class="chip" style="padding:9px 14px">GitHub Repo</a>
@@ -612,12 +643,12 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   <div class="section card">
     <h2>Live Deployed 2026 Reactive Omni Contracts</h2>
     <table>
-      <thead><tr><th>Contract</th><th>Network</th><th>Address</th></tr></thead>
+      <thead><tr><th>Contract</th><th>Network</th><th>Address &amp; Source Verification</th></tr></thead>
       <tbody>
-        <tr><td><strong>MonitoredDeFiVault</strong> (Origin EIP-1967)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.MonitoredDeFiVault}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.MonitoredDeFiVault}</code></a></td></tr>
-        <tr><td><strong>FlashSentinelRegistry</strong> (Permissionless Policy Hub · ${s.registryEnrolledVaults ?? 1} enrolled)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelRegistry}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelRegistry}</code></a></td></tr>
-        <tr><td><strong>FlashSentinelShield</strong> (AbstractCallback · Gas Reserve: ${s.shieldGasReserveWei ? (Number(s.shieldGasReserveWei) / 1e18).toFixed(6) + ' ETH' : '—'})</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelShield}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelShield}</code></a></td></tr>
-        <tr><td><strong>FlashSentinelReactive</strong> (AbstractReactive · 0x8888...8888)</td><td>Reactive Lasna Omni (5318007)</td><td><a href="https://lasna.reactscan.net/address/${telemetry.proof.contracts.FlashSentinelReactive}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelReactive}</code></a></td></tr>
+        <tr><td><strong>MonitoredDeFiVault</strong> (Origin EIP-1967)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.MonitoredDeFiVault}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.MonitoredDeFiVault}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/84532/${telemetry.proof.contracts.MonitoredDeFiVault}" target="_blank" rel="noreferrer">Sourcify Verified ✓</a></td></tr>
+        <tr><td><strong>FlashSentinelRegistry</strong> (Permissionless Policy Hub · ${s.registryEnrolledVaults ?? 1} enrolled)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelRegistry}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelRegistry}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/84532/${telemetry.proof.contracts.FlashSentinelRegistry}" target="_blank" rel="noreferrer">Sourcify Verified ✓</a></td></tr>
+        <tr><td><strong>FlashSentinelShield</strong> (AbstractCallback · Gas Reserve: ${s.shieldGasReserveWei ? (Number(s.shieldGasReserveWei) / 1e18).toFixed(6) + ' ETH' : '—'})</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.contracts.FlashSentinelShield}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelShield}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/84532/${telemetry.proof.contracts.FlashSentinelShield}" target="_blank" rel="noreferrer">Sourcify Verified ✓</a></td></tr>
+        <tr><td><strong>FlashSentinelReactive</strong> (AbstractReactive · 0x8888...8888)</td><td>Reactive Lasna Omni (5318007)</td><td><a href="https://lasna.reactscan.net/address/${telemetry.proof.contracts.FlashSentinelReactive}" target="_blank" rel="noreferrer"><code>${telemetry.proof.contracts.FlashSentinelReactive}</code></a> · <span class="badge ok">Live Lasna Omni</span></td></tr>
         <tr><td><strong>Immutable SafeHarbor Wallet</strong> (Rescued ETH)</td><td>Base Sepolia (84532)</td><td><a href="https://sepolia.basescan.org/address/${telemetry.proof.safeHarbor}" target="_blank" rel="noreferrer"><code>${telemetry.proof.safeHarbor}</code></a></td></tr>
       </tbody>
     </table>

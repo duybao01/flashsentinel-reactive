@@ -1,21 +1,29 @@
-# FlashSentinel v2.0 — 1-Second Autonomous EIP-1967 Proxy-Upgrade & Liquidity Evacuation Shield
+# FlashSentinel v4.0 — 1-Second Autonomous EIP-1967 Proxy-Upgrade & Liquidity Evacuation Shield
+
+[![FlashSentinel CI](https://github.com/duybao01/flashsentinel-reactive/actions/workflows/ci.yml/badge.svg)](https://github.com/duybao01/flashsentinel-reactive/actions/workflows/ci.yml)
+[![Sourcify Verified](https://img.shields.io/badge/Base_Sepolia-Sourcify_Verified_✓-14dcb2)](https://repo.sourcify.dev/84532/0x71EEf54619A98081AC8e93813C863F177DA0c74e)
+[![Live Console](https://img.shields.io/badge/Live_Console-Cloudflare_Edge-38bdf8)](https://flashsentinel.tranduybaocloud2026.workers.dev)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-1080p_(2:19)-FF0000?logo=youtube)](https://youtu.be/9ST2IjDw1gQ)
 
 > **Reactive Omni Buildathon Submission · Track: _Every Second Counts_**
 >
 > **Live Telemetry, RPC Verifier & Multi-Chain Enroller:** https://flashsentinel.tranduybaocloud2026.workers.dev
 > **2-Minute 19-Second Demo Video:** https://youtu.be/9ST2IjDw1gQ
-> **Live JSON Receipt Verifier:** https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs
+> **Live JSON Receipt Verifier (`11/11` TXs):** https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs
+> **Live Base Sepolia EVM Storage Ledger (`getIncident`):** https://flashsentinel.tranduybaocloud2026.workers.dev/api/incidents
+
+![FlashSentinel Live Telemetry & 3-Hop Proof Console](docs/flashsentinel-dashboard.png)
 
 ---
 
 ## Judging Rubric Self-Verification (`Execution · Integration · Usefulness · Craft`)
 
-| Rubric Pillar | Verifiable Proof in FlashSentinel v2.0 |
+| Rubric Pillar | Verifiable Proof in FlashSentinel v4.0 |
 | :--- | :--- |
-| **1. Execution (`Does it run?`)** | **4/4 live deployed contracts** + **11/11 confirmed on-chain TX receipts** across Base Sepolia (`84532`) & Reactive Lasna Omni (`5318007`). Independently verify in 1 command via `npm run verify:live` or 1 click at `/api/verify-proofs`. |
+| **1. Execution (`Does it run?`)** | **4/4 live deployed contracts** (**Base Sepolia contracts Sourcify `exact_match` Verified ✓**) + **11/11 confirmed on-chain TX receipts** across Base Sepolia (`84532`) & Reactive Lasna Omni (`5318007`) + 3-RPC failover pool (Base Sepolia, Lasna Omni, Unichain Sepolia all live `ONLINE`). Independently verify in 1 command via `npm run verify:live` or 1 click at `/api/verify-proofs`. |
 | **2. Integration (`Is Reactivity core?`)** | `FlashSentinelReactive` inherits 2026 `AbstractReactive` (`SYSTEM = 0x8888...8888`, `onlySystem`), dynamically calls `SYSTEM.subscribe(...)` **right inside `react()`** when new vaults enroll, runs on-chain allowlist filtering, and dispatches `SYSTEM.requestCallbackV_1_0` to `FlashSentinelShield` (`AbstractCallback` with `onlyServiceProvider` + `onlyCallbackSender`). |
 | **3. Usefulness (`Real DeFi problem?`)** | Prevents catastrophic EIP-1967 Proxy Takeovers, ProxyAdmin Hijacks, and Rapid TVL Drains in **`1.0s` (`5` Base blocks)** vs `45s–15m` for bots/multisigs. Includes live **5-chain EIP-1967/Beacon Proxy Scanner** (Base, Base Sepolia, Unichain, Unichain Sepolia, Ethereum) + **1-click MetaMask Registry Enrollment** + interactive **"Every Second Counts" Loss Simulator**. |
-| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain EVM VM + `test/FlashSentinel.t.sol` Foundry unit & fuzz suite), strictly `block.timestamp` timers (Base 200ms compliant), gas/fund isolation, and live zero-static-trust RPC telemetry dashboard. |
+| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain EVM VM + `forge test -vvv` Foundry native Solidity suite in GitHub Actions CI), strictly `block.timestamp` timers (Base 200ms compliant), gas/fund isolation, and live zero-static-trust RPC telemetry dashboard. |
 
 ---
 
@@ -43,9 +51,9 @@ Every scenario below was executed **live on-chain** between **Base Sepolia (`845
 
 | Contract | Network | Verified Address |
 |---|---|---|
-| **`MonitoredDeFiVault`** *(ERC-1967 Origin Vault)* | Base Sepolia (`84532`) | [`0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2`](https://sepolia.basescan.org/address/0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2) |
-| **`FlashSentinelRegistry`** *(Permissionless Policy Hub)* | Base Sepolia (`84532`) | [`0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB`](https://sepolia.basescan.org/address/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) |
-| **`FlashSentinelShield`** *(2026 Omni `AbstractCallback`)* | Base Sepolia (`84532`) | [`0x71EEf54619A98081AC8e93813C863F177DA0c74e`](https://sepolia.basescan.org/address/0x71EEf54619A98081AC8e93813C863F177DA0c74e) |
+| **`MonitoredDeFiVault`** *(ERC-1967 Origin Vault)* | Base Sepolia (`84532`) | [`0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2`](https://sepolia.basescan.org/address/0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2) · [Sourcify Verified ✓](https://repo.sourcify.dev/84532/0x12Be535B6b2f2e2b48958df4dCdF59d5C959a8e2) |
+| **`FlashSentinelRegistry`** *(Permissionless Policy Hub)* | Base Sepolia (`84532`) | [`0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB`](https://sepolia.basescan.org/address/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) · [Sourcify Verified ✓](https://repo.sourcify.dev/84532/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) |
+| **`FlashSentinelShield`** *(2026 Omni `AbstractCallback`)* | Base Sepolia (`84532`) | [`0x71EEf54619A98081AC8e93813C863F177DA0c74e`](https://sepolia.basescan.org/address/0x71EEf54619A98081AC8e93813C863F177DA0c74e) · [Sourcify Verified ✓](https://repo.sourcify.dev/84532/0x71EEf54619A98081AC8e93813C863F177DA0c74e) |
 | **`FlashSentinelReactive`** *(2026 Omni `AbstractReactive`)* | Reactive Lasna Omni (`5318007`) | [`0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB`](https://lasna.reactscan.net/address/0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB) |
 | **Immutable `SafeHarbor` Wallet** *(Rescued Liquidity)* | Base Sepolia (`84532`) | [`0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70`](https://sepolia.basescan.org/address/0x3659DaF21efDa423dE3C0B8565fD9FC452b4fA70) |
 | **Reactive Omni System Contract** | Reactive Lasna Omni (`5318007`) | `0x8888888888888888888888888888888888888888` |

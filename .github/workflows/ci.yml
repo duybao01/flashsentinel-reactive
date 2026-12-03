@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test-and-verify:
@@ -16,5 +17,9 @@ jobs:
       - run: npm ci
       - name: Compile Solidity 0.8.29 & Run Dual-Chain Omni EVM Test Suite
         run: npm test
+      - name: Install Foundry & Run Native Solidity Fuzz/Unit Suite (FlashSentinel.t.sol)
+        uses: foundry-rs/foundry-toolchain@v1
+      - name: Run Forge Test (-vvv)
+        run: forge test -vvv
       - name: Verify 4/4 Live Contracts & 11/11 3-Hop Receipts on Base Sepolia + Lasna Omni
         run: npm run verify:live
