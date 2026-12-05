@@ -885,7 +885,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <div class="k" style="color:var(--teal)">HOP 3 · DESTINATION SHIELD (84532 &amp; 11155111)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Atomic Freeze &amp; SafeHarbor Sweep</div>
         <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelShield</code> verifies Callback Proxy + Sender, freezes vault &amp; sweeps ETH directly to <code>SafeHarbor</code>.</div>
-        <div class="sub" id="hop3-stat" style="color:#5eead4">L2: 1.0s on-chain (7 blocks) · L1 Sepolia: Evacuated ✓</div>
+        <div class="sub" id="hop3-stat" style="color:#5eead4">L2: 1s (7 blks) · L1 Sepolia: Evacuated ✓</div>
       </div>
     </div>
   </div>
