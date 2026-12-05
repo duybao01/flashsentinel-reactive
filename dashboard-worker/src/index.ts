@@ -297,6 +297,27 @@ function chainRpc(chain: string): { rpc: string | string[]; chainId: number; lab
   }
 }
 
+const ENROLLMENT_NETWORKS = {
+  'base-sepolia': {
+    chainId: '0x14a34',
+    label: 'Base Sepolia',
+    registry: LIVE_PROOF.contracts.FlashSentinelRegistry,
+    explorer: 'https://sepolia.basescan.org/tx/',
+  },
+  'eth-sepolia': {
+    chainId: '0xaa36a7',
+    label: 'Ethereum Sepolia',
+    registry: LIVE_PROOF.crossChainProof.contracts.EthSepoliaRegistry,
+    explorer: 'https://sepolia.etherscan.io/tx/',
+  },
+} as const;
+
+function enrollmentNetwork(chain: string) {
+  return Object.hasOwn(ENROLLMENT_NETWORKS, chain)
+    ? ENROLLMENT_NETWORKS[chain as keyof typeof ENROLLMENT_NETWORKS]
+    : null;
+}
+
 async function inspectProxy(chain: string, address: string) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
     return { error: 'Invalid EVM address format (expected 0x + 40 hex chars)' };
@@ -341,7 +362,7 @@ async function inspectProxy(chain: string, address: string) {
   const riskScore = !isContract ? 0 : upgradeable && adminType.startsWith('EOA') ? 95 : upgradeable ? 72 : 18;
   const allowlistedImpl = implementation || '0x0000000000000000000000000000000000000000';
   const recommendedMaxDrainBps = upgradeable ? 2000 : 2500;
-  const enrollCalldata = encodeEnrollVaultCalldata(address, LIVE_PROOF.safeHarbor, allowlistedImpl, recommendedMaxDrainBps);
+  const enrollment = isContract ? enrollmentNetwork(chain) : null;
 
   return {
     chain: meta.label,
@@ -358,15 +379,19 @@ async function inspectProxy(chain: string, address: string) {
     adminType,
     takeoverRiskScore: riskScore,
     recommendedPolicy: {
-      registryAddress: LIVE_PROOF.contracts.FlashSentinelRegistry,
-      safeHarbor: LIVE_PROOF.safeHarbor,
+      registryAddress: enrollment?.registry ?? null,
+      safeHarbor: enrollment ? LIVE_PROOF.safeHarbor : null,
       allowlistedImpl,
       maxDrainBps: recommendedMaxDrainBps,
-      enrollVaultCalldata: enrollCalldata,
+      enrollVaultCalldata: enrollment
+        ? encodeEnrollVaultCalldata(address, LIVE_PROOF.safeHarbor, allowlistedImpl, recommendedMaxDrainBps)
+        : null,
     },
-    recommendedAction: upgradeable
-      ? `Enroll in FlashSentinelRegistry (${meta.blockTimeMs}ms blocks) to autonomously monitor Upgraded & AdminChanged via Reactive Lasna Omni.`
-      : 'Contract is non-upgradeable via EIP-1967 slots; enroll vault for LargeDrainDetected rapid-liquidity protection.',
+    recommendedAction: isContract
+      ? enrollment
+        ? `Enroll a compatible vault on ${enrollment.label} to monitor its events via Reactive Lasna Omni.`
+        : 'Read-only policy preview. Live enrollment is available on Base Sepolia and Ethereum Sepolia.'
+      : 'No contract bytecode found at this address.',
   };
 }
 
@@ -844,6 +869,9 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   .badge.ok { background:var(--teal-soft); color:#5eead4; border:1px solid rgba(0,245,212,.38); }
   .badge.crit { background:rgba(255,77,109,.15); color:#fda4af; border:1px solid rgba(255,77,109,.4); }
   .badge.warn { background:rgba(245,158,11,.15); color:#fcd34d; border:1px solid rgba(245,158,11,.35); }
+  .proof-summary { margin-top:12px; padding:10px 12px; border-radius:9px; white-space:normal; }
+  .proof-details { margin-top:10px; color:var(--muted); font-size:12px; }
+  .proof-details summary { cursor:pointer; }
   .form-row { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
   .presets { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
   .chip { background:#0a111f; border:1px solid var(--line-hi); color:#cbd5e1; border-radius:999px; padding:5px 11px; font-size:11.5px; cursor:pointer; font-weight:600; white-space:nowrap; }
@@ -916,6 +944,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <button id="exportBundleBtn" class="secondary">Export Judge Proof JSON</button>
       </div>
     </h2>
+    <p id="exportBundleStatus" role="status" class="sub"></p>
     <div class="pipeline">
       <div class="hop-box alert" id="hop1">
         <div class="k" style="color:var(--crit)">HOP 1 · BASE SEPOLIA (84532 · t = 0ms)</div>
@@ -970,7 +999,11 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <tbody>${proofRows}</tbody>
       </table>
     </div>
-    <pre id="proofVerifyOut" style="display:none"></pre>
+    <div id="proofVerifySummary" role="status"></div>
+    <details id="proofVerifyDetails" class="proof-details" hidden>
+      <summary>Raw verification JSON</summary>
+      <pre id="proofVerifyOut"></pre>
+    </details>
   </div>
 
   <!-- INTERACTIVE EXPLOIT LOSS SIMULATOR -->
@@ -983,7 +1016,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <div>
         <div class="k">Protected Vault TVL: <strong id="tvlLabel" style="color:#fff">\$10,000,000</strong></div>
         <input type="range" id="tvlRange" min="100000" max="50000000" step="100000" value="10000000" />
-        <div class="k" style="margin-top:14px">Exploit Drain Speed: <strong id="drainLabel" style="color:#fff">1.2% TVL / 200ms Base Block</strong></div>
+        <div class="k" style="margin-top:14px">Exploit Drain Speed: <strong id="drainLabel" style="color:#fff">1.2% TVL / 200 ms interval</strong></div>
         <input type="range" id="drainRange" min="0.2" max="5.0" step="0.1" value="1.2" />
         <div id="simStats" style="margin-top:14px;font-size:13.5px;color:#cbd5e1"></div>
       </div>
@@ -1041,10 +1074,11 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <span>Live Base Mainnet Top-8 Blue-Chip DeFi Proxy Risk Matrix (Real <code>eth_getStorageAt</code> Audit)</span>
       <button id="reloadRadarBtn" class="secondary">Rescan Base Mainnet Live</button>
     </h2>
+    <div id="mainnetRadarSummary" role="status"></div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Protocol (Base Mainnet 8453)</th><th>Proxy Standard</th><th>Implementation Slot</th><th>Takeover Risk</th><th>Recommended Reactive Policy</th><th>Action</th></tr></thead>
-        <tbody id="mainnetRadarBody"><tr><td colspan="6" style="color:var(--muted)">Querying live EIP-1967 &amp; OZ Legacy slots for 8 Base Mainnet DeFi protocols in 1 RPC batch...</td></tr></tbody>
+        <tbody id="mainnetRadarBody"><tr><td colspan="6" style="color:var(--muted)">Checking Base Mainnet proxy slots with parallel per-protocol RPC batches…</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -1052,7 +1086,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   <!-- MULTI-CHAIN EIP-1967 PROXY SCANNER -->
   <div class="section card">
     <h2>Multi-Chain EIP-1967 Proxy Pre-Audit Scanner &amp; Live Registry Enroller</h2>
-    <p style="color:var(--muted);font-size:13.5px">Inspect live proxy storage slots on <strong>Base Mainnet</strong>, <strong>Base Sepolia</strong>, <strong>Ethereum Sepolia</strong>, <strong>Unichain</strong>, or <strong>Ethereum Mainnet</strong> and generate exact <code>enrollVault()</code> calldata for MetaMask.</p>
+    <p style="color:var(--muted);font-size:13.5px">Inspect live proxy storage slots and preview a monitoring policy. Generate enrollment calldata for supported testnets.</p>
     <div class="presets">
       <button class="chip" data-chain="base" data-addr="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913">Base Mainnet USDC Proxy</button>
       <button class="chip" data-chain="base-sepolia" data-addr="${telemetry.proof.contracts.MonitoredDeFiVault}">Base Sepolia Live Vault</button>
@@ -1071,6 +1105,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <button id="scanBtn">Inspect Proxy Slots Live</button>
       <button id="enrollBtn" class="secondary" disabled>Enroll Live via MetaMask</button>
     </div>
+    <p id="enrollNotice" class="sub" style="margin-top:8px" role="status">Read-only inspection. Live enrollment is testnet-only (Base Sepolia and Ethereum Sepolia).</p>
     <pre id="out">Click "Inspect Proxy Slots Live" to query real EIP-1967 / Beacon / OZ Legacy storage slots...</pre>
   </div>
 
@@ -1096,8 +1131,39 @@ contract MyDeFiVault is FlashSentinelProtected {
 </div>
 <script>
 let lastInspect = null;
-let connectedAccount = null;
-const REGISTRY = '${telemetry.proof.contracts.FlashSentinelRegistry}';
+let scanRequest = 0;
+let enrolling = false;
+const ENROLLMENT_NETWORKS = ${JSON.stringify(ENROLLMENT_NETWORKS)};
+const chainSelect = document.getElementById('chain');
+const addressInput = document.getElementById('addr');
+const enrollBtn = document.getElementById('enrollBtn');
+const out = document.getElementById('out');
+
+function updateEnrollment() {
+  const network = ENROLLMENT_NETWORKS[chainSelect.value];
+  enrollBtn.disabled = enrolling || !network || !lastInspect?.recommendedPolicy?.enrollVaultCalldata;
+  document.getElementById('enrollNotice').textContent = network
+    ? 'Testnet enrollment on ' + network.label + '. Scan a compatible vault to prepare calldata.'
+    : 'Read-only inspection. Live enrollment is testnet-only (Base Sepolia and Ethereum Sepolia).';
+}
+
+function resetInspection() {
+  scanRequest += 1;
+  lastInspect = null;
+  updateEnrollment();
+  out.textContent = 'Click "Inspect Proxy Slots Live" to inspect the selected address.';
+}
+
+chainSelect.addEventListener('change', resetInspection);
+addressInput.addEventListener('input', resetInspection);
+
+async function readApiJson(response) {
+  const data = await response.json();
+  if (!response.ok || data.error) {
+    throw new Error(new URL(response.url).pathname + ': ' + (data.error || 'HTTP ' + response.status));
+  }
+  return data;
+}
 
 // Interactive 3-Hop Packet Trace Animation
 document.getElementById('replayTraceBtn').addEventListener('click', () => {
@@ -1115,28 +1181,42 @@ document.getElementById('replayTraceBtn').addEventListener('click', () => {
   }, 1300);
 });
 
-document.getElementById('exportBundleBtn').addEventListener('click', async () => {
-  const [status, proofs, incidents] = await Promise.all([
-    fetch('/api/status').then((r) => r.json()),
-    fetch('/api/verify-proofs').then((r) => r.json()),
-    fetch('/api/incidents').then((r) => r.json()),
-  ]);
-  const blob = new Blob([JSON.stringify({ status, proofs, incidents }, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'flashsentinel-v6-judge-proof-bundle.json';
-  a.click();
+document.getElementById('exportBundleBtn').addEventListener('click', async ({ currentTarget: button }) => {
+  const feedback = document.getElementById('exportBundleStatus');
+  button.disabled = true;
+  feedback.textContent = 'Collecting live judge proofs…';
+  try {
+    const [status, proofs, incidents, radarResponse] = await Promise.all([
+      fetch('/api/status').then(readApiJson),
+      fetch('/api/verify-proofs').then(readApiJson),
+      fetch('/api/incidents').then(readApiJson),
+      fetch('/api/mainnet-radar'),
+    ]);
+    const mainnetRadar = { ...await readApiJson(radarResponse), cache: radarResponse.headers.get('X-Radar-Cache') };
+    const blob = new Blob([JSON.stringify({ status, proofs, incidents, mainnetRadar }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = 'flashsentinel-v6-judge-proof-bundle.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    feedback.textContent = 'Judge proof bundle download started.';
+  } catch (error) {
+    feedback.textContent = 'Export failed: ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
 });
 
 function updateSimulator() {
   const tvl = Number(document.getElementById('tvlRange').value);
   const drainPctPerBlk = Number(document.getElementById('drainRange').value);
   document.getElementById('tvlLabel').textContent = '$' + tvl.toLocaleString('en-US');
-  document.getElementById('drainLabel').textContent = drainPctPerBlk.toFixed(1) + '% TVL / 200ms Base Block';
+  document.getElementById('drainLabel').textContent = drainPctPerBlk.toFixed(1) + '% TVL / 200 ms interval';
   const modes = [
-    { name: 'FlashSentinel (1.0s · 5 blks)', blocks: 5, color: '#00f5d4' },
-    { name: 'Off-Chain Bot (45s · 225 blks)', blocks: 225, color: '#f59e0b' },
-    { name: 'Manual Multisig (15m · 4500 blks)', blocks: 4500, color: '#ff4d6d' },
+    { name: 'FlashSentinel (1.0s · 5 intervals)', blocks: 5, color: '#00f5d4' },
+    { name: 'Off-Chain Bot (45s · 225 intervals)', blocks: 225, color: '#f59e0b' },
+    { name: 'Manual Multisig (15m · 4500 intervals)', blocks: 4500, color: '#ff4d6d' },
   ];
   const rows = modes.map((m) => {
     const lostFrac = Math.min(1, (m.blocks * drainPctPerBlk) / 100);
@@ -1145,7 +1225,7 @@ function updateSimulator() {
   });
   const savedDelta = rows[0].saved - rows[1].saved;
   document.getElementById('simStats').innerHTML =
-    'FlashSentinel freezes &amp; sweeps at block +5 (1.0s), saving <strong style="color:#00f5d4">$' +
+    'The model gives FlashSentinel 1.0s to react, saving <strong style="color:#00f5d4">$' +
     rows[0].saved.toLocaleString('en-US') + ' (' + rows[0].savedPct + '%)</strong> — <strong style="color:#38bdf8">+$' +
     savedDelta.toLocaleString('en-US') + ' more rescued</strong> than a 45-second off-chain bot.';
 
@@ -1157,7 +1237,8 @@ function updateSimulator() {
     html += '<text x="16" y="' + (y + 12) + '" fill="#e2e8f0" font-size="12" font-weight="600">' + r.name + '</text>';
     html += '<rect x="16" y="' + (y + 20) + '" width="315" height="16" rx="5" fill="#1b283f" />';
     html += '<rect x="16" y="' + (y + 20) + '" width="' + w + '" height="16" rx="5" fill="' + r.color + '" />';
-    html += '<text x="342" y="' + (y + 32) + '" fill="' + r.color + '" font-size="12" font-weight="800">' + r.savedPct + '% ($' + (r.saved / 1e6).toFixed(2) + 'M)</text>';
+    const savedLabel = r.saved >= 1e6 ? (r.saved / 1e6).toFixed(2) + 'M' : Math.round(r.saved / 1e3) + 'K';
+    html += '<text x="342" y="' + (y + 32) + '" fill="' + r.color + '" font-size="12" font-weight="800">' + r.savedPct + '% ($' + savedLabel + ')</text>';
   });
   svg.innerHTML = html;
 }
@@ -1174,30 +1255,43 @@ document.querySelectorAll('.chip[data-addr]').forEach((btn) => {
 });
 
 document.getElementById('scanBtn').addEventListener('click', async () => {
-  const chain = document.getElementById('chain').value;
-  const address = document.getElementById('addr').value.trim();
-  const out = document.getElementById('out');
+  resetInspection();
+  const request = scanRequest;
+  const chain = chainSelect.value;
+  const address = addressInput.value.trim();
   out.textContent = 'Querying live JSON-RPC EIP-1967 / Beacon / OZ Legacy storage slots...';
   try {
     const r = await fetch('/api/inspect?chain=' + encodeURIComponent(chain) + '&address=' + encodeURIComponent(address));
-    const j = await r.json();
+    const j = await readApiJson(r);
+    if (request !== scanRequest) return;
     lastInspect = j;
-    document.getElementById('enrollBtn').disabled = !j.recommendedPolicy;
+    updateEnrollment();
     out.textContent = JSON.stringify(j, null, 2);
   } catch (e) {
-    out.textContent = 'Error: ' + String(e);
+    if (request === scanRequest) out.textContent = 'Inspection error: ' + e.message;
   }
 });
 
-document.getElementById('verifyProofsBtn').addEventListener('click', async () => {
+document.getElementById('verifyProofsBtn').addEventListener('click', async ({ currentTarget: button }) => {
+  const status = document.getElementById('proofVerifySummary');
+  const details = document.getElementById('proofVerifyDetails');
   const pre = document.getElementById('proofVerifyOut');
-  pre.style.display = 'block';
-  pre.textContent = 'Calling eth_getTransactionReceipt live across Base Sepolia (84532), Lasna (5318007) & Eth Sepolia (11155111)...';
+  button.disabled = true;
+  details.hidden = true;
+  details.open = false;
+  status.className = 'badge warn proof-summary';
+  status.textContent = 'Checking receipts on Base Sepolia, Reactive Lasna and Ethereum Sepolia…';
   try {
-    const r = await fetch('/api/verify-proofs');
-    pre.textContent = JSON.stringify(await r.json(), null, 2);
+    const data = await readApiJson(await fetch('/api/verify-proofs'));
+    const networks = new Set(data.receipts.filter((receipt) => receipt.confirmed).map((receipt) => receipt.network)).size;
+    status.className = 'badge proof-summary ' + (data.allConfirmed ? 'ok' : 'warn');
+    status.textContent = data.confirmedCount + '/' + data.totalChecked + ' CONFIRMED · ' + networks + ' networks';
+    pre.textContent = JSON.stringify(data, null, 2);
+    details.hidden = false;
   } catch (e) {
-    pre.textContent = 'Verification error: ' + String(e);
+    status.textContent = 'Verification error: ' + e.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -1233,10 +1327,20 @@ loadEvmIncidents();
 
 async function loadMainnetRadar() {
   const tb = document.getElementById('mainnetRadarBody');
+  const status = document.getElementById('mainnetRadarSummary');
+  const button = document.getElementById('reloadRadarBtn');
+  button.disabled = true;
+  status.className = 'badge warn proof-summary';
+  status.textContent = 'Checking Base Mainnet proxy slots…';
   try {
-    const response = await fetch('/api/mainnet-radar');
-    const d = await response.json();
-    if (!response.ok) throw new Error(d.error || 'Radar request failed');
+    const response = await fetch('/api/mainnet-radar', { cache: 'no-store' });
+    const d = await readApiJson(response);
+    const total = d.protocols.length;
+    const verified = d.protocols.filter((p) => !p.rpcError && p.upgradeable !== null).length;
+    const cache = response.headers.get('X-Radar-Cache');
+    status.className = 'badge proof-summary ' + (verified === total && total > 0 ? 'ok' : 'warn');
+    status.textContent = verified + '/' + total + ' verified · ' + d.upgradeableCount + '/' + total +
+      ' upgradeable · X-Radar-Cache ' + (cache ?? 'unavailable');
     tb.innerHTML = d.protocols.map((p) =>
       '<tr>' +
         '<td><strong>' + p.name + '</strong> <span class="sub">(' + p.category + ')</span></td>' +
@@ -1244,39 +1348,58 @@ async function loadMainnetRadar() {
         '<td><code>' + (p.implementation ? p.implementation.slice(0, 10) + '…' + p.implementation.slice(-6) : '—') + '</code></td>' +
         '<td><span class="badge ' + (p.takeoverRiskScore === null ? 'warn' : p.takeoverRiskScore >= 70 ? 'crit' : 'ok') + '">' + (p.takeoverRiskScore === null ? '—' : p.takeoverRiskScore + '/100') + '</span></td>' +
         '<td style="font-size:12px;color:#cbd5e1">' + (p.recommendedShield ?? 'RPC verification unavailable') + '</td>' +
-        '<td>' + (p.upgradeable === null ? '—' : '<button class="chip" onclick="document.getElementById(\\'chain\\').value=\\'base\\';document.getElementById(\\'addr\\').value=\\'' + p.address + '\\';document.getElementById(\\'scanBtn\\').click();">Generate Policy</button>') + '</td>' +
+        '<td>' + (p.upgradeable === null ? '—' : '<button class="chip" data-radar-address="' + p.address + '">Generate Policy</button>') + '</td>' +
       '</tr>'
     ).join('');
   } catch (e) {
-    tb.innerHTML = '<tr><td colspan="6"></td></tr>';
-    tb.querySelector('td').textContent = 'Radar RPC Error: ' + String(e);
+    status.textContent = 'Radar RPC error: ' + e.message;
+    tb.replaceChildren();
+  } finally {
+    button.disabled = false;
   }
 }
+document.getElementById('mainnetRadarBody').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-radar-address]');
+  if (!button) return;
+  chainSelect.value = 'base';
+  addressInput.value = button.dataset.radarAddress;
+  document.getElementById('scanBtn').click();
+  out.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 document.getElementById('reloadRadarBtn').addEventListener('click', loadMainnetRadar);
 loadMainnetRadar();
 
 async function connectWallet() {
-  if (!window.ethereum) { alert('MetaMask / EIP-1193 wallet not detected.'); return null; }
-  const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
-  connectedAccount = accounts[0];
-  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x14a34' }] }); } catch {}
-  document.getElementById('walletBtn').textContent = 'Connected: ' + connectedAccount.slice(0, 6) + '…' + connectedAccount.slice(-4);
-  return connectedAccount;
+  if (!window.ethereum) throw new Error('MetaMask / EIP-1193 wallet not detected.');
+  const [account] = await window.ethereum.request({ method: 'eth_requestAccounts' });
+  if (!account) throw new Error('Wallet did not provide an account.');
+  document.getElementById('walletBtn').textContent = 'Connected: ' + account.slice(0, 6) + '…' + account.slice(-4);
+  return account;
 }
 document.getElementById('walletBtn').addEventListener('click', () => connectWallet().catch((e) => alert(String(e.message || e))));
-document.getElementById('enrollBtn').addEventListener('click', async () => {
-  if (!lastInspect || !lastInspect.recommendedPolicy) return;
-  const out = document.getElementById('out');
+enrollBtn.addEventListener('click', async () => {
+  const network = ENROLLMENT_NETWORKS[chainSelect.value];
+  const policy = lastInspect?.recommendedPolicy;
+  if (enrolling || !network || !policy?.enrollVaultCalldata || policy.registryAddress !== network.registry) return;
+  const request = scanRequest;
+  enrolling = true;
+  updateEnrollment();
   try {
-    const from = connectedAccount || (await connectWallet());
-    if (!from) return;
+    const from = await connectWallet();
+    await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: network.chainId }] });
+    const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+    if (chainId !== network.chainId) throw new Error('Switch your wallet to ' + network.label + ' to enroll.');
+    if (request !== scanRequest) throw new Error('Inspection changed. Use the current scan to enroll.');
     const txHash = await window.ethereum.request({
       method: 'eth_sendTransaction',
-      params: [{ from, to: REGISTRY, data: lastInspect.recommendedPolicy.enrollVaultCalldata }],
+      params: [{ from, to: network.registry, data: policy.enrollVaultCalldata }],
     });
-    out.textContent = 'VaultEnrolled broadcast on Base Sepolia!\\nTX: https://sepolia.basescan.org/tx/' + txHash;
+    out.textContent = 'Enrollment transaction broadcast on ' + network.label + '.\\nTX: ' + network.explorer + txHash;
   } catch (e) {
-    out.textContent = 'Enrollment cancelled: ' + String(e.message || e);
+    out.textContent = 'Enrollment failed: ' + e.message;
+  } finally {
+    enrolling = false;
+    updateEnrollment();
   }
 });
 </script>

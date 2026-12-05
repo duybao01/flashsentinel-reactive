@@ -1,25 +1,21 @@
-# FlashSentinel — 2-Minute 30-Second Demo Video Script (DoraHacks Submission)
+# FlashSentinel 2:30 Demo Script · 2026 Reactive Omni Buildathon
 
-> **Requirement Check:** Under 3 minutes, clearly shows live contracts, real cross-chain transactions (Origin → Reactive → Callback), measured loop latency, and working live dashboard.
+## 0:00–0:25 · Every Second Counts on Base
 
-- **0:00 – 0:25 | The Problem (Every Second Counts on Base):**
-  - Open `https://flashsentinel.tranduybaocloud2026.workers.dev`.
-  - Say: *"On Base, blocks arrive every 200 milliseconds. When an attacker compromises an EIP-1967 proxy admin or triggers a rapid vault drain, a 30-second polling bot is already 150 blocks too late. FlashSentinel uses Reactive Omni to detect malicious upgrades and autonomously freeze and evacuate funds directly to a SafeHarbor wallet in seconds—with zero off-chain servers."*
+Open the [live console](https://flashsentinel.tranduybaocloud2026.workers.dev) at the simulator. “Base Flashblocks provide preconfirmations about every 200 milliseconds. In this model, a 45-second keeper response leaves 225 intervals of exposure. FlashSentinel reacts to subscribed events through Reactive Omni and can freeze an integrated vault and sweep its remaining ETH to SafeHarbor.”
 
-- **0:25 – 0:55 | Architecture & Zero False Positives:**
-  - Show the 3-hop architecture diagram & highlight `FlashSentinelReactive.sol` (`AbstractReactive`) and `FlashSentinelShield.sol` (`AbstractCallback` with `authorizedSenderOnly`, `rvmIdOnly`, and strictly `block.timestamp` cooldowns).
-  - Show Scenario 0 (Allowlisted Upgrade): *"Pre-audited upgrades registered in `FlashSentinelRegistry` are ignored inside ReactVM—so we get zero false-positive freezes."*
+## 0:25–0:55 · Three Networks and Dynamic Enrollment
 
-- **0:55 – 1:45 | Live End-to-End Proof & Measured Latency:**
-  - Open the live proof table on `https://flashsentinel.tranduybaocloud2026.workers.dev` and click through:
-    1. **Origin TX on BaseScan Sepolia** (`upgradeTo(0x...dead)` emitting canonical EIP-1967 `Upgraded`)
-    2. **Reactive TX on Lasna Reactscan** (`FlashSentinelReactive.react()` scoring Threat `100/100` and emitting `Callback`)
-    3. **Callback TX on BaseScan Sepolia** (`FlashSentinelShield.executeMitigation()` atomically freezing `MonitoredDeFiVault`, sweeping ETH straight to `SafeHarbor`, and emitting `ShieldExecuted` with tamper-proof on-chain `endToEndSeconds`)
-  - Highlight the measured wall-clock & on-chain latency across all 3 threat vectors (Proxy Upgrade, Admin Takeover, Rapid 45% Drain).
+Show the architecture diagram. “The Omni System calls `react()` through `onlySystem`. An enrollment event can add subscriptions to a new vault from inside `react()` via `SYSTEM.subscribe()`. For a threat, `requestCallbackV_1_0` routes to the destination Shield, which checks `onlyServiceProvider` and `onlyCallbackSender` and applies a `block.timestamp` cooldown.” Point to the allowlisted upgrade row, which triggered no mitigation.
 
-- **1:45 – 2:20 | Live EIP-1967 Pre-Audit Scanner & Local Test Suite:**
-  - Click **"Inspect Proxy Slots Live"** on Base USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) to show real-time EIP-1967 slot inspection from the edge.
-  - Flash terminal output of `npm test` (`✔ 7 end-to-end dual-chain scenarios PASS in 515ms`).
+## 0:55–1:45 · Live Base L2 → Ethereum L1 Proof
 
-- **2:20 – 2:30 | Close:**
-  - *"FlashSentinel: autonomous sub-second DeFi defense powered by Reactive Network. All contracts, live TX proofs, and tests are open-source on GitHub."*
+Open the Base Sepolia origin receipt, Reactive Lasna Omni receipt, and Ethereum Sepolia callback receipt. “In this run, a Base Sepolia event triggered a freeze and sweep of 0.0005 ETH from a separate Ethereum Sepolia treasury. The callback took 9.36 seconds wall-clock.” Then show Vault #2’s enrollment and `PolicySyncedAndSubscribed` receipts. “This vault was enrolled after the Reactive contract was deployed. The Lasna subscription required no admin transaction.”
+
+## 1:45–2:20 · Verify and Export
+
+Click **Verify All 19 TX Receipts Live On-Chain**. Show the **19/19 CONFIRMED · 3 networks** summary and expand the raw receipts. In the Base Mainnet radar, click **Generate Policy** for USDC. Point out the read-only mainnet preview and testnet-only enrollment. Show CI output for **10/10 Foundry** and **3/3 Node** tests.
+
+## 2:20–2:30 · Close
+
+Click **Export Judge Proof JSON**. “The export contains live receipts, on-chain incidents, network telemetry, and the Base Mainnet radar results.”
