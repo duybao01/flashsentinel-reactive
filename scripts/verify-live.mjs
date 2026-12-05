@@ -7,7 +7,11 @@ const proofPath = path.resolve(__dirname, '..', 'deployments', 'live-proof.json'
 const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
 
 const BASE_RPCS = ['https://base-sepolia-rpc.publicnode.com', 'https://base-sepolia.drpc.org', 'https://sepolia.base.org'];
-const ETH_RPCS = ['https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.drpc.org'];
+const ETH_RPCS = [
+  'https://sepolia.gateway.tenderly.co',
+  'https://ethereum-sepolia.publicnode.com',
+  'https://ethereum-sepolia-rpc.publicnode.com',
+];
 const LASNA_RPCS = ['https://lasna-rpc.rnk.dev/'];
 
 async function rpc(urls, method, params = []) {
@@ -23,6 +27,9 @@ async function rpc(urls, method, params = []) {
       if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
       const data = await res.json();
       if (data.error) throw new Error(data.error.message || 'RPC error');
+      if (method === 'eth_getTransactionReceipt' && !data.result) {
+        throw new Error(`Null receipt on ${url}`);
+      }
       return data.result;
     } catch (e) {
       lastErr = e;

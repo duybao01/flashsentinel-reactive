@@ -11,8 +11,9 @@ const BASE_MAINNET_RPCS = [
   'https://base.drpc.org',
 ];
 const ETH_SEPOLIA_RPCS = [
+  'https://sepolia.gateway.tenderly.co',
+  'https://ethereum-sepolia.publicnode.com',
   'https://ethereum-sepolia-rpc.publicnode.com',
-  'https://sepolia.drpc.org',
 ];
 const UNICHAIN_SEPOLIA_RPC = 'https://sepolia.unichain.org';
 const UNICHAIN_MAINNET_RPC = 'https://mainnet.unichain.org';
@@ -131,7 +132,7 @@ const LIVE_PROOF: any = {
     "sourcifyVerified": {
       "vault": true,
       "registry": true,
-      "shield": false
+      "shield": true
     },
     "execution": {
       "id": "cross-chain-base-to-sepolia",
