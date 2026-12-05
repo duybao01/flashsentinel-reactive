@@ -933,7 +933,7 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
     <div class="hero-meta">
       <span>REACTIVE OMNI (<code>0x8888...8888</code>) · BASE SEPOLIA (84532) · LASNA (5318007) · ETHEREUM SEPOLIA (11155111)</span>
       <span class="hero-meta-links">
-        <a href="https://youtu.be/9ST2IjDw1gQ" target="_blank" rel="noreferrer">Demo Video ↗</a>
+        <a href="https://youtu.be/oF3p7VujGi4" target="_blank" rel="noreferrer">Demo Video ↗</a>
         <a href="https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4" target="_blank" rel="noreferrer">1080p MP4 ↗</a>
       </span>
     </div>

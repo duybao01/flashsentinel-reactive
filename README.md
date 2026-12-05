@@ -2,7 +2,7 @@
 
 Reactive Omni (`0x8888...8888`) circuit-breaker that dynamically subscribes to newly enrolled vaults inside `react()` via `SYSTEM.subscribe()` and routes authenticated freeze-and-sweep callbacks across testnets.
 
-[Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo video](https://youtu.be/9ST2IjDw1gQ) · [1080p MP4 release](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4) · [Full proof ledger](docs/live-proof.md)
+[Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo video](https://youtu.be/oF3p7VujGi4) · [1080p MP4 release](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4) · [Full proof ledger](docs/live-proof.md)
 
 ![FlashSentinel 3-Chain Live Proof](docs/architecture-proof.png)
 
