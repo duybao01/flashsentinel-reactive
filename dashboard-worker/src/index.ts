@@ -436,6 +436,7 @@ async function scanBaseMainnetRadar(configuredRpc?: string) {
 async function getNetworkTelemetry() {
   const c = LIVE_PROOF.contracts;
   const xc = LIVE_PROOF.crossChainProof?.contracts;
+  const dynamicShield = LIVE_PROOF.dynamicSubscribeProof?.contracts?.EthSepoliaDynamicShield;
 
   const ethCalls: Array<{ method: string; params: unknown[] }> = [{ method: 'eth_blockNumber', params: [] }];
   if (xc) {
@@ -446,7 +447,7 @@ async function getNetworkTelemetry() {
     );
   }
 
-  const [base, lasna, eth] = await Promise.allSettled([
+  const [base, lasna, eth, dynamic] = await Promise.allSettled([
     rpcBatch(BASE_SEPOLIA_RPCS, [
       { method: 'eth_blockNumber', params: [] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelShield, data: SEL_INCIDENT_COUNT }, 'latest'] },
@@ -463,6 +464,9 @@ async function getNetworkTelemetry() {
       { method: 'eth_getBalance', params: [c.FlashSentinelReactive, 'latest'] },
     ]),
     rpcBatch(ETH_SEPOLIA_RPCS, ethCalls),
+    dynamicShield
+      ? rpcCall(ETH_SEPOLIA_RPCS, 'eth_call', [{ to: dynamicShield, data: SEL_INCIDENT_COUNT }, 'latest'])
+      : null,
   ]);
 
   const [baseBlockHex, shieldIncHex, enrolledHex, frozenHex, safeBalHex, shieldBalHex] =
@@ -478,9 +482,10 @@ async function getNetworkTelemetry() {
   const ethFrozen = hexToDec(ethVaultFrozenHex);
   const baseIncidents = hexToDec(shieldIncHex);
   const ethIncidents = hexToDec(ethShieldIncHex);
+  const dynamicVaultIncidents = dynamic.status === 'fulfilled' ? hexToDec(dynamic.value) : null;
   const evaluatedLogs = hexToDec(evalLogsHex);
 
-  return {
+  const status = {
     version: '6.0.0-omni-apex',
     baseSepolia: {
       chainId: 84532,
@@ -519,12 +524,13 @@ async function getNetworkTelemetry() {
       vaultCurrentlyFrozen: baseFrozen === 0 || baseFrozen === 1 ? baseFrozen === 1 : null,
       safeHarborBalanceWei: hexToWeiString(safeBalHex),
       shieldGasReserveWei: hexToWeiString(shieldBalHex),
-      verifiedViaLiveRpc: [baseBlock, lasnaBlock, ethBlock, evaluatedLogs, baseIncidents, ethIncidents]
+      verifiedViaLiveRpc: [baseBlock, lasnaBlock, ethBlock, evaluatedLogs, baseIncidents, ethIncidents, dynamicVaultIncidents]
         .every((value) => value !== null),
     },
     proof: LIVE_PROOF,
     timestamp: new Date().toISOString(),
   };
+  return { status, dynamicVaultIncidents };
 }
 
 async function readOnChainIncidents() {
@@ -711,11 +717,13 @@ async function verifyAllLiveProofs() {
   };
 }
 
-function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>): string {
+function renderHtml({ status: telemetry, dynamicVaultIncidents }: Awaited<ReturnType<typeof getNetworkTelemetry>>): string {
   const s = telemetry.liveOnChainState;
   const baseMitigated = s.shieldIncidentsMitigated;
   const ethereumMitigated = telemetry.ethSepolia.crossChainIncidents;
-  const totalMitigated = baseMitigated === null || ethereumMitigated === null ? '—' : baseMitigated + ethereumMitigated;
+  const totalMitigated = baseMitigated === null || ethereumMitigated === null || dynamicVaultIncidents === null
+    ? '—'
+    : baseMitigated + ethereumMitigated + dynamicVaultIncidents;
   const xc = telemetry.proof.crossChainProof;
   const xExec = xc?.execution;
   const ds = telemetry.proof.dynamicSubscribeProof;
@@ -789,7 +797,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>FlashSentinel v6.0 APEX — Autonomous 3-Network Cross-Chain Reactive Omni Defense Shield</title>
+<title>FlashSentinel — Reactive Omni Vault Protection</title>
 <style>
   :root {
     --bg:#060a12; --surface:#0c1322; --surface2:#090f1b; --line:#1b283f; --line-hi:#2a3e60;
@@ -896,7 +904,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="brand-row">
       <div class="logo">FS</div>
       <strong style="font-size:17px;letter-spacing:-.02em">FlashSentinel</strong>
-      <span class="pill"><span class="dot"></span>v6.0 APEX · 3-Network Cross-Chain + Live Dynamic Subscribe · 8/8 Sourcify</span>
+      <span class="pill"><span class="dot"></span>Reactive Omni · Base Sepolia, Lasna and Ethereum Sepolia</span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="walletBtn" class="secondary">Connect MetaMask</button>
@@ -969,17 +977,16 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     </div>
   </div>
 
-  <!-- LIVE ON-CHAIN TELEMETRY STRIP (ZERO CLIPPING!) -->
   <div class="section card">
     <h2>
-      <span>Live On-Chain Contract State (Direct RPC eth_call — Zero Static Trust)</span>
+      <span>On-Chain Contract State</span>
       <span class="badge ${s.verifiedViaLiveRpc ? 'ok' : 'warn'}">${s.verifiedViaLiveRpc ? 'LIVE 3-CHAIN RPC VERIFIED' : 'RPC PARTIAL'}</span>
     </h2>
     <div class="state-strip">
       <div class="stat-mini"><div class="k">Lasna evaluatedLogs</div><div class="val">${s.reactiveEvaluatedLogs ?? '—'}</div><div class="sub">FlashSentinelReactive</div></div>
       <div class="stat-mini"><div class="k">Omni Callbacks Fired</div><div class="val">${s.reactiveCallbacksRequested ?? '—'}</div><div class="sub">requestCallbackV_1_0</div></div>
       <div class="stat-mini"><div class="k">Allowlisted Upgrades Ignored</div><div class="val">${s.reactiveBenignIgnored ?? '—'}</div><div class="sub">Allowlist filter</div></div>
-      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base (${baseMitigated ?? '—'}) + Eth (${ethereumMitigated ?? '—'})</div></div>
+      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base (${baseMitigated ?? '—'}) + Eth cross-chain (${ethereumMitigated ?? '—'}) + Eth dynamic (${dynamicVaultIncidents ?? '—'})</div></div>
       <div class="stat-mini"><div class="k">Vault Circuit-Breaker</div><div class="val" style="color:${s.vaultCurrentlyFrozen ? '#ff4d6d' : '#00f5d4'}">${s.vaultCurrentlyFrozen === null ? '—' : s.vaultCurrentlyFrozen ? 'FROZEN' : 'ACTIVE'}</div><div class="sub">L2 &amp; L1 Protected</div></div>
       <div class="stat-mini"><div class="k">L1 SafeHarbor Balance</div><div class="val">${telemetry.ethSepolia.l1SafeHarborBalanceWei ? (Number(telemetry.ethSepolia.l1SafeHarborBalanceWei) / 1e18).toFixed(4) + ' ETH' : '—'}</div><div class="sub">Ethereum Sepolia</div></div>
     </div>
@@ -1053,7 +1060,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
           <tr><td><strong>CrossChainReactive</strong> (Base L2 → Eth L1)</td><td>Reactive Lasna (5318007)</td><td><a href="https://lasna.reactscan.net/address/${xc.contracts.LasnaCrossChainReactive}" target="_blank" rel="noreferrer"><code>${xc.contracts.LasnaCrossChainReactive}</code></a> · <span class="badge ok">3-Chain Route</span></td></tr>
           <tr><td><strong>L1 Companion Treasury Vault</strong></td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaTreasuryVault}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaTreasuryVault}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaTreasuryVault}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
           <tr><td><strong>L1 FlashSentinelRegistry</strong></td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaRegistry}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaRegistry}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaRegistry}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
-          <tr><td><strong>L1 FlashSentinelShield</strong> (0xAa14…23b4)</td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaShield}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
+          <tr><td><strong>L1 FlashSentinelShield</strong></td><td>Eth Sepolia (11155111)</td><td><a href="https://sepolia.etherscan.io/address/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer"><code>${xc.contracts.EthSepoliaShield}</code></a> · <a class="badge ok" href="https://repo.sourcify.dev/11155111/${xc.contracts.EthSepoliaShield}" target="_blank" rel="noreferrer">Sourcify Exact ✓</a></td></tr>
           ` : ''}
           ${ds ? `
           <tr><td><strong>DynamicReactive</strong> (Runtime <code>SYSTEM.subscribe()</code>)</td><td>Reactive Lasna (5318007)</td><td><a href="https://lasna.reactscan.net/address/${ds.contracts.LasnaDynamicReactive}" target="_blank" rel="noreferrer"><code>${ds.contracts.LasnaDynamicReactive}</code></a> · <span class="badge ok">Self-Expanding</span></td></tr>
@@ -1066,10 +1073,10 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     </div>
   </div>
 
-  <!-- LIVE BASE MAINNET TOP-8 DEFI PROXY RISK MATRIX -->
+  <!-- BASE MAINNET PROXY INSPECTION -->
   <div class="section card">
     <h2>
-      <span>Live Base Mainnet Top-8 Blue-Chip DeFi Proxy Risk Matrix (Real <code>eth_getStorageAt</code> Audit)</span>
+      <span>Base Mainnet Proxy Inspection</span>
       <button id="reloadRadarBtn" class="secondary">Rescan Base Mainnet Live</button>
     </h2>
     <div id="mainnetRadarSummary" role="status"></div>
@@ -1130,7 +1137,7 @@ contract MyDeFiVault is FlashSentinelProtected {
   </div>
 
   <div class="footer">
-    <div>Built by <strong>TrustLens Labs</strong> · Reactive Omni Buildathon (2026) · FlashSentinel v6.0 APEX</div>
+    <div>Built by <strong>TrustLens Labs</strong></div>
     <div>Telemetry: <a href="/api/status">/api/status</a> · Receipts: <a href="/api/verify-proofs">/api/verify-proofs</a> · Base Radar: <a href="/api/mainnet-radar">/api/mainnet-radar</a> · EVM Storage: <a href="/api/incidents">/api/incidents</a></div>
   </div>
 </div>
@@ -1424,7 +1431,8 @@ export default {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8' };
 
     if (url.pathname === '/api/status') {
-      return new Response(JSON.stringify(await getNetworkTelemetry(), null, 2), { headers: cors });
+      const { status } = await getNetworkTelemetry();
+      return new Response(JSON.stringify(status, null, 2), { headers: cors });
     }
     if (url.pathname === '/api/incidents') {
       try {

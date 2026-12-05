@@ -15,6 +15,12 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+      - name: Install Worker dependencies
+        working-directory: dashboard-worker
+        run: npm ci
+      - name: Bundle Worker without publishing
+        working-directory: dashboard-worker
+        run: npm exec -- wrangler deploy --dry-run
       - name: Compile Solidity 0.8.29 & Run Dual-Chain Omni EVM Test Suite
         run: npm test
       - name: Install Foundry & Run Native Solidity Fuzz/Unit Suite (FlashSentinel.t.sol)
