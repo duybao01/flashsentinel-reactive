@@ -205,20 +205,27 @@ async function createLocalChain(initialTimestamp = 1796000000n) {
 
 function compileProtectedVault() {
   const guardPath = 'contracts/interfaces/IFlashSentinelGuard.sol';
+  const registryPath = 'contracts/FlashSentinelRegistry.sol';
   const fixturePath = 'ProtectedVaultFixture.sol';
   const output = JSON.parse(solc.compile(JSON.stringify({
     language: 'Solidity',
     sources: {
       [guardPath]: { content: fs.readFileSync(path.resolve(__dirname, '..', guardPath), 'utf8') },
+      [registryPath]: { content: fs.readFileSync(path.resolve(__dirname, '..', registryPath), 'utf8') },
       [fixturePath]: { content: `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 import {FlashSentinelProtected} from "${guardPath}";
+import {FlashSentinelRegistry} from "${registryPath}";
 
 contract ProtectedVaultFixture is FlashSentinelProtected {
     constructor(address shield, address harbor, bool selfHarbor)
         FlashSentinelProtected(shield, selfHarbor ? address(this) : harbor) {}
 
     function deposit() external payable whenNotSentinelFrozen {}
+
+    function enroll(FlashSentinelRegistry registry, address implementation, uint16 maxDrainBps) external {
+        registry.enrollVault(address(this), sentinelSafeHarbor, implementation, maxDrainBps);
+    }
 }` },
     },
     settings: { evmVersion: 'cancun', outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object'] } } },
@@ -228,6 +235,54 @@ contract ProtectedVaultFixture is FlashSentinelProtected {
   const fixture = output.contracts[fixturePath].ProtectedVaultFixture;
   return { abi: fixture.abi, bytecode: '0x' + fixture.evm.bytecode.object };
 }
+
+test('registry requires vault consent before first enrollment and preserves policy ownership', async () => {
+  const chain = await createLocalChain();
+  const owner = ethers.Wallet.createRandom();
+  const attacker = ethers.Wallet.createRandom();
+  const safeHarbor = ethers.Wallet.createRandom().address;
+  const implementation = '0x0000000000000000000000000000000000001111';
+  await chain.fund(owner);
+  await chain.fund(attacker);
+
+  const registry = await chain.deploy(owner, loadArtifact('FlashSentinelRegistry'));
+  const vault = await chain.deploy(owner, loadArtifact('MonitoredDeFiVault'), [implementation, owner.address]);
+  const nonOwnable = await chain.deploy(owner, compileProtectedVault(), [owner.address, safeHarbor, false]);
+  const enroll = (caller, target, harbor, bps = 2500) => chain.sendTx(caller, {
+    to: registry.address,
+    data: registry.iface.encodeFunctionData('enrollVault', [target, harbor, implementation, bps]),
+  });
+  const policyOf = (target) => chain.callView(registry.address, registry.iface, 'policies', [target]);
+  const count = () => chain.callView(registry.address, registry.iface, 'getEnrolledCount');
+
+  for (const target of [vault.address, nonOwnable.address, owner.address]) {
+    await assert.rejects(enroll(attacker, target, attacker.address), { revertReason: 'NOT_VAULT_OWNER' });
+  }
+  assert.equal(await count(), 0n);
+  assert.equal(await chain.callView(
+    registry.address, registry.iface, 'allowlistedImplementations', [vault.address, implementation]
+  ), false);
+
+  const vaultOwner = await chain.callView(vault.address, vault.iface, 'owner');
+  assert.equal(vaultOwner, owner.address);
+  await enroll(owner, vault.address, safeHarbor);
+  assert.equal((await policyOf(vault.address)).vaultOwner, vaultOwner);
+  assert.equal((await policyOf(vault.address)).safeHarbor, safeHarbor);
+  await assert.rejects(enroll(attacker, vault.address, attacker.address), { revertReason: 'NOT_POLICY_OWNER' });
+  await enroll(owner, vault.address, safeHarbor, 3000);
+  assert.equal((await policyOf(vault.address)).maxDrainBps, 3000n);
+  assert.equal(await count(), 1n);
+
+  await chain.sendTx(owner, {
+    to: nonOwnable.address,
+    data: nonOwnable.iface.encodeFunctionData('enroll', [registry.address, implementation, 2500]),
+  });
+  assert.equal((await policyOf(nonOwnable.address)).vaultOwner, nonOwnable.address);
+
+  await enroll(owner, owner.address, safeHarbor);
+  assert.equal((await policyOf(owner.address)).vaultOwner, owner.address);
+  assert.equal(await count(), 3n);
+});
 
 test('FlashSentinelProtected rejects invalid constructor addresses', async () => {
   const chain = await createLocalChain();

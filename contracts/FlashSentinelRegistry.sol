@@ -48,6 +48,7 @@ contract FlashSentinelRegistry {
 
         VaultPolicy storage existing = policies[vault];
         if (existing.enrolledAt == 0) {
+            require(_hasVaultConsent(vault), "NOT_VAULT_OWNER");
             enrolledVaults.push(vault);
         } else {
             require(existing.vaultOwner == msg.sender, "NOT_POLICY_OWNER");
@@ -69,6 +70,17 @@ contract FlashSentinelRegistry {
         }
 
         emit VaultEnrolled(vault, safeHarbor, allowlistedImpl, maxDrainBps, nowTs);
+    }
+
+    function _hasVaultConsent(address vault) private view returns (bool) {
+        if (msg.sender == vault) return true;
+        if (vault.code.length == 0) return false;
+
+        (bool success, bytes memory result) = vault.staticcall(abi.encodeWithSignature("owner()"));
+        if (!success || result.length != 32) return false;
+        // Compare the full word to reject non-canonical address encodings.
+        uint256 owner = abi.decode(result, (uint256));
+        return owner != 0 && owner == uint256(uint160(msg.sender));
     }
 
     /// @notice Adds or revokes a pre-audited implementation address for a vault.

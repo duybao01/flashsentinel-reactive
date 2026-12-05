@@ -61,6 +61,10 @@ contract ExternalAssetVault is FlashSentinelProtected {
 
     function deposit() external payable whenSentinelActive {}
 
+    function enroll(FlashSentinelRegistry registry, address implementation, uint16 maxDrainBps) external {
+        registry.enrollVault(address(this), sentinelSafeHarbor, implementation, maxDrainBps);
+    }
+
     function upgradeTo(address implementation) external whenSentinelActive {
         emit Upgraded(implementation);
     }
@@ -232,6 +236,59 @@ contract FlashSentinelTest {
         );
         reactive.setShieldAddress(address(shield));
         vault.setSentinelShield(address(shield));
+    }
+
+    function testEnrollmentRequiresVaultOwnerAndPreservesPolicyOwnerCheck() public {
+        MonitoredDeFiVault unenrolledVault = new MonitoredDeFiVault(initialImpl, initialAdmin);
+        address target = address(unenrolledVault);
+        address attacker = address(0xBAD2);
+        uint256 enrolledBefore = registry.getEnrolledCount();
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "NOT_VAULT_OWNER"));
+        vm.prank(attacker);
+        registry.enrollVault(target, attacker, maliciousImpl, 2500);
+        require(registry.getEnrolledCount() == enrolledBefore, "UNAUTHORIZED_ENROLLMENT");
+        require(!registry.allowlistedImplementations(target, maliciousImpl), "UNAUTHORIZED_ALLOWLIST_ENTRY");
+
+        require(unenrolledVault.owner() == address(this), "WRONG_VAULT_OWNER");
+        registry.enrollVault(target, safeHarbor, allowlistedImpl, 2500);
+        (, address owner, address harbor, , , , bool active) = registry.policies(target);
+        require(owner == unenrolledVault.owner() && harbor == safeHarbor && active, "WRONG_ENROLLED_POLICY");
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "NOT_POLICY_OWNER"));
+        vm.prank(attacker);
+        registry.enrollVault(target, attacker, maliciousImpl, 2500);
+
+        registry.enrollVault(target, safeHarbor, allowlistedImpl, 3000);
+        require(registry.getEnrolledCount() == enrolledBefore + 1, "DUPLICATE_ENROLLMENT");
+    }
+
+    function testNonOwnableContractCanOnlyEnrollItself() public {
+        ExternalAssetVault nonOwnableVault = new ExternalAssetVault(address(shield), safeHarbor, new MockERC20());
+        address target = address(nonOwnableVault);
+        address attacker = address(0xBAD2);
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "NOT_VAULT_OWNER"));
+        vm.prank(attacker);
+        registry.enrollVault(target, attacker, maliciousImpl, 2500);
+
+        nonOwnableVault.enroll(registry, allowlistedImpl, 2500);
+        (, address owner, address harbor, , , , bool active) = registry.policies(target);
+        require(owner == target && harbor == safeHarbor && active, "WRONG_SELF_ENROLLED_POLICY");
+    }
+
+    function testEoaCanOnlyEnrollItself() public {
+        address eoa = address(0xE0A);
+        address attacker = address(0xBAD2);
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "NOT_VAULT_OWNER"));
+        vm.prank(attacker);
+        registry.enrollVault(eoa, attacker, maliciousImpl, 2500);
+
+        vm.prank(eoa);
+        registry.enrollVault(eoa, safeHarbor, allowlistedImpl, 2500);
+        (, address owner, , , , , bool active) = registry.policies(eoa);
+        require(owner == eoa && active, "WRONG_EOA_POLICY");
     }
 
     function testAllowlistedUpgradeZeroFalsePositives() public {
@@ -425,7 +482,7 @@ contract FlashSentinelTest {
         _expectVaultSubscription(target, reactive.TOPIC_ADMIN_CHANGED());
         _expectVaultSubscription(target, reactive.TOPIC_LARGE_DRAIN());
         vm.recordLogs();
-        registry.enrollVault(target, externalVault.sentinelSafeHarbor(), allowlistedImpl, 2500);
+        externalVault.enroll(registry, allowlistedImpl, 2500);
         _deliverRecordedLog(1);
         require(mockSys.subscriptionCount() == subscriptionsBefore + 3, "WRONG_DYNAMIC_SUBSCRIPTION_COUNT");
 
