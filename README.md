@@ -4,9 +4,11 @@ Reactive Omni (`0x8888...8888`) circuit-breaker that dynamically subscribes to n
 
 [Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo video](https://youtu.be/9ST2IjDw1gQ) · [1080p MP4 release](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4) · [Full proof ledger](docs/live-proof.md)
 
-![FlashSentinel 3-Network Reactive Omni Architecture](docs/architecture-proof.png)
+![FlashSentinel 3-Chain Live Proof](docs/architecture-proof.png)
 
-## Live Testnet Proof
+## v1 Live Testnet Proof
+
+The zero-key verifier matches **11/11 HEAD runtimes**, checks **8/8 Sourcify `exact_match` records** on Base and Ethereum Sepolia, decodes **19/19 scenario receipts**, confirms **3/3 active Vault #2 filters** with Lasna `rnk_getFilters`, and verifies **3/3 Shields** have a five-second cooldown.
 
 | Route / Scenario | Receipt Trail | Measured Result |
 |---|---|---|
@@ -16,7 +18,11 @@ Reactive Omni (`0x8888...8888`) circuit-breaker that dynamically subscribes to n
 | **Base L2 Admin & Drain Signals** | [Admin](https://base-sepolia.blockscout.com/tx/0x6f53d31027b2c255848b06c4f6be6b295d6fd0c1a897c9a3fd37f6588a43ce78) / [Drain](https://base-sepolia.blockscout.com/tx/0xeda5a6aff150b9547a7161459841d0bcea7fd4fdc7dc4498ecc622f6a6fc2532) → [Callbacks](docs/live-proof.md#scenario-receipts) | **2 s** (8 blks) / **1 s** (7 blks) · **0.0003 ETH** each |
 | **Allowlisted Upgrade (Negative Test)** | [Origin](https://base-sepolia.blockscout.com/tx/0xfddaff6683d1484117206d103d11508cfd847e7537a384c7bb90f61826137bcf) → [Lasna](https://lasna.reactscan.net/tx/0xdc1c9c7fe4af46c1ea611bdd6bacb34bd47747b382148eab70382a0842e69a5b) | **0 callbacks** (`BenignUpgradeIgnored`) |
 
-`11/11` deployed contracts · `19/19` verified scenario receipts · `8/8` Base & Ethereum contracts Sourcify `exact_match` (3 Lasna contracts live on Reactscan; Sourcify returns HTTP 404 for chain `5318007`) · `3/3` Shields hardened to `cooldownSeconds = 5`.
+## Production Integration & Hardened v2
+
+- [Treasury guard](examples/ERC4626FlashSentinelVault.sol) implements `IFlashSentinelGuard` for an owner-managed ERC-20 and ETH treasury. The EVM suite exercises deposits, withdrawals, Shield authentication, and the sweep to SafeHarbor.
+- [Hardened v2 examples](examples/mainnet-hardened/) cover an enrollment bond, epoch-scoped vault balances, and an `AdminChanged` allowlist. The [EVM tests](test/mainnet-hardened.test.mjs) exercise those controls. The examples run locally in `npm test`. The live testnet evidence above comes from `contracts/`.
+- The live Inspector reads guard compatibility and proxy admin bytecode. Compatible testnet vaults get Registry enrollment calldata, a `cast` command, and Safe Transaction Builder JSON.
 
 ## 1-Command Zero-Key Verification
 
@@ -24,7 +30,7 @@ Reactive Omni (`0x8888...8888`) circuit-breaker that dynamically subscribes to n
 npm ci && npm run verify:live
 ```
 
-Checks live RPC bytecode at all 11 addresses, decodes all 19 scenario receipts (incident IDs, evacuated wei, `3x SYSTEM.subscribe()`, block-timestamp deltas), and verifies `CooldownUpdated(0, 5)` plus live `cooldownSeconds() == 5` on all 3 Shields. Browser endpoint: [`/api/verify-proofs`](https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs).
+The CLI verifies bytecode, source matches, current subscriptions, and receipt logs. The browser endpoint checks the 19 scenario receipts. [Live receipt status](https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs)
 
 ## Reactive Omni Architecture
 
@@ -39,7 +45,7 @@ Checks live RPC bytecode at all 11 addresses, decodes all 19 scenario receipts (
 ## Local Tests & Repository Layout
 
 ```bash
-npm test      # Solidity 0.8.29 compile + 14 Node EVM & Worker logic tests
+npm test      # Solidity compile, v1 EVM, treasury adapter, Worker logic, and hardened v2
 forge test    # 20 Foundry Solidity unit + fuzz tests (in CI)
 ```
 

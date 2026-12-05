@@ -5,7 +5,7 @@
   "description": "FlashSentinel — Autonomous EIP-1967 Proxy Upgrade & Liquidity Evacuation Shield built on Base Sepolia (~200ms blocks), Reactive Network (Lasna), and Ethereum Sepolia.",
   "scripts": {
     "compile": "node scripts/compile.mjs",
-    "test": "npm run compile && node --test test/*.test.mjs",
+    "test": "npm run compile && node --test test/flashsentinel.test.mjs test/worker-logic.test.mjs test/mainnet-hardened.test.mjs",
     "verify:live": "node scripts/verify-live.mjs",
     "deploy:live": "node scripts/deploy/deploy-and-prove.mjs",
     "deploy:crosschain": "node scripts/deploy/deploy-crosschain-sepolia.mjs",

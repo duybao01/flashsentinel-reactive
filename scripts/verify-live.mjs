@@ -58,7 +58,7 @@ async function rpc(urls, method, params = []) {
       lastErr = e;
     }
   }
-  throw lastErr;
+  throw new Error(`${method} on ${urls.at(-1)}: ${lastErr?.message} (${lastErr?.cause?.code ?? 'RPC error'})`, { cause: lastErr });
 }
 
 const blockCache = new Map();
@@ -144,6 +144,30 @@ const contractChecks = [
     shieldValues(xc.ethSepoliaCallbackProxy, dc.LasnaDynamicReactive, eth.EthSepoliaRegistry)],
 ];
 
+const sourcifyChecks = contractChecks.filter(([, rpcs]) => rpcs !== LASNA_RPCS);
+assert.equal(sourcifyChecks.length, 8);
+async function verifySourcify([, rpcs, address]) {
+  const chainId = rpcs === BASE_RPCS ? '84532' : '11155111';
+  const label = `Sourcify ${chainId}/${address}`;
+  const response = await fetch(`https://sourcify.dev/server/v2/contract/${chainId}/${address}`,
+    { signal: AbortSignal.timeout(8000) }).catch((cause) => { throw new Error(`${label}: ${cause.message}`, { cause }); });
+  assert.equal(response.status, 200, `${label} HTTP ${response.status}`);
+  const match = await response.json();
+  assert.ok(match.chainId === chainId && sameAddr(match.address, address), `${label} wrong contract`);
+  assert.deepEqual([match.match, match.creationMatch, match.runtimeMatch],
+    ['exact_match', 'exact_match', 'exact_match'], `${label} exact_match required`);
+}
+async function checkVaultFilters() {
+  const { TopicFilters } = await rpc(LASNA_RPCS, 'rnk_getFilters');
+  assert.ok(Array.isArray(TopicFilters), 'Lasna rnk_getFilters missing TopicFilters');
+  const activeTopics = new Set(TopicFilters.filter((filter) => filter.ChainId === dynamic.chainId &&
+    sameAddr(filter.Contract, dc.EthSepoliaVault2) && filter.Topics?.slice(1).every((topic) => topic === null) &&
+    filter.Configs?.some((item) => item.Active === true && sameAddr(item.Contract, dc.LasnaDynamicReactive)))
+    .map((filter) => filter.Topics?.[0]));
+  const expected = ['Upgraded', 'AdminChanged', 'LargeDrainDetected'].map((event) => EVENT_IFACE.getEvent(event).topicHash);
+  assert.ok(expected.every((topic) => activeTopics.has(topic)), 'Lasna rnk_getFilters missing an active Vault #2 topic');
+}
+
 const compiled = compileAll({ writeArtifacts: false });
 
 const cooldownHardening = proof.cooldownHardening;
@@ -195,7 +219,9 @@ const [codes, scenarioTxs, xcTxs, dynTxs, cooldownChecks] = await Promise.all([
     assert.equal(event.args.newCooldownSeconds, cooldown);
     return { name, tx, cooldown };
   })),
+  Promise.all(sourcifyChecks.map(verifySourcify)),
 ]);
+await checkVaultFilters();
 
 contractChecks.forEach(([name, , address, contractName, values = {}], idx) => {
   const code = codes[idx];
@@ -402,5 +428,5 @@ assert.equal(checkedReceipts, 19, 'Expected 19 scenario receipts');
 assert.equal(cooldownChecks.length, 3, 'Expected 3 shield cooldowns');
 const elapsedMs = Date.now() - t0;
 console.log(
-  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} HEAD runtime bytecode parity + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
+  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} HEAD runtime bytecode parity + 8/8 Sourcify exact_match + 3/3 active Lasna rnk_getFilters + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
 );

@@ -42,7 +42,8 @@ const ETH_SEPOLIA_RPCS = [
   'https://ethereum-sepolia-rpc.publicnode.com',
 ];
 const ETH_MAINNET_RPCS = [
-  'https://mainnet.gateway.tenderly.co',
+  'https://ethereum-rpc.polkachu.com',
+  'https://eth-mainnet.public.blastapi.io',
   'https://rpc.mevblocker.io',
   'https://ethereum-rpc.publicnode.com',
 ];
@@ -143,6 +144,12 @@ function viewCall(to: string, data: string, allowCallRevert = false): RpcCall {
   return { method: 'eth_call', params: [{ to, data }, 'latest'], allowCallRevert };
 }
 
+function classifyAdmin(code: unknown): string {
+  if (code === '0x') return 'EOA_SINGLE_KEY (HIGH RISK)';
+  return typeof code === 'string' && /^0x(?:[0-9a-f]{2})+$/i.test(code)
+    ? 'CONTRACT_MULTISIG (GUARDED)' : 'UNKNOWN/ZERO';
+}
+
 function enrollmentNetwork(chain: string) {
   return Object.hasOwn(ENROLLMENT_NETWORKS, chain)
     ? ENROLLMENT_NETWORKS[chain as keyof typeof ENROLLMENT_NETWORKS]
@@ -202,8 +209,8 @@ export async function inspectProxy(chain: string, address: string, safeHarborInp
   const upgradeable = Boolean(implementation || beacon);
 
   let adminType = 'None';
+  const adminCode = proxyAdmin && isContract ? details[guardCalls.length] : undefined;
   if (proxyAdmin && isContract) {
-    const adminCode = details[guardCalls.length];
     if (typeof adminCode !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(adminCode)) {
       throw new Error('Invalid RPC response for proxy admin code');
     }
@@ -264,11 +271,12 @@ export async function inspectProxy(chain: string, address: string, safeHarborInp
     upgradeable,
     proxyStandard,
     slotSummary,
-    slotCheckNote: 'Proxy slots and the Comptroller getter identify implementation signals. Guard getters check the vault interface and Shield assignment.',
+    slotCheckNote: 'Proxy slots and the Comptroller getter identify implementation signals. Guard getters check Shield assignment. Admin risk uses bytecode. Signer policies and multisig thresholds require separate verification.',
     implementation,
     beacon,
     proxyAdmin,
     adminType,
+    adminRisk: classifyAdmin(adminCode),
     compatibility: compatible ? 'COMPATIBLE_VAULT' : 'REQUIRES_ADAPTER',
     adapterExample: compatible ? null : ADAPTER_EXAMPLE,
     guard: { shield, expectedShield: enrollment?.shield ?? null, configuredHarbor, lastThreatEventTimestamp: timestamp, frozen },
@@ -319,7 +327,16 @@ export async function scanBaseMainnetRadar(configuredRpc?: string) {
       try {
         rpcRequestsRemaining -= 1;
         const results = await rpcBatch(rpc, calls, Math.min(RADAR_RPC_TIMEOUT_MS, remainingMs));
-        return parseRadarTarget(target, results.slice(0, -1), results.at(-1));
+        const protocol = parseRadarTarget(target, results.slice(0, -1), results.at(-1));
+        const adminTimeout = Math.min(RADAR_RPC_TIMEOUT_MS, deadline - Date.now());
+        if (!protocol.proxyAdmin || !rpcRequestsRemaining || adminTimeout <= 0) return { ...protocol, adminRisk: classifyAdmin(undefined) };
+        rpcRequestsRemaining -= 1;
+        try {
+          const [code] = await rpcBatch(rpc, [{ method: 'eth_getCode', params: [protocol.proxyAdmin, 'latest'] }], adminTimeout);
+          return { ...protocol, adminRisk: classifyAdmin(code) };
+        } catch (error) {
+          return { ...protocol, adminRisk: classifyAdmin(undefined), adminRiskError: String(error) };
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'RPC batch failed';
         if (message === 'RPC batch HTTP 429') rateLimited.add(rpc);
@@ -334,6 +351,7 @@ export async function scanBaseMainnetRadar(configuredRpc?: string) {
       proxyStandard: 'Unverified',
       implementation: null,
       proxyAdmin: null,
+      adminRisk: classifyAdmin(undefined),
       slotStatus: 'Unverified',
       recommendedShield: null,
       rpcError,
