@@ -684,7 +684,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><a href="https://sepolia.basescan.org/tx/${xExec.originTxHash}" target="_blank" rel="noreferrer">${xExec.originTxHash.slice(0, 12)}…</a> <span class="sub">(Base)</span></td>
         <td>${xExec.reactiveTxHash ? `<a href="https://lasna.reactscan.net/tx/${xExec.reactiveTxHash}" target="_blank" rel="noreferrer">${xExec.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
         <td>${xExec.callbackTxHash ? `<a href="https://sepolia.etherscan.io/tx/${xExec.callbackTxHash}" target="_blank" rel="noreferrer">${xExec.callbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span>` : '<span class="badge warn">Pending</span>'}</td>
-        <td><strong>${xExec.evacuatedWei ? (Number(xExec.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Cross-Chain'}</strong>${xExec.wallClockLatencyMs ? ` (${(xExec.wallClockLatencyMs / 1000).toFixed(1)}s L1 finality)` : ''}</td>
+        <td><strong>${xExec.evacuatedWei ? (Number(xExec.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Cross-Chain'}</strong>${xExec.wallClockLatencyMs ? ` (${(xExec.wallClockLatencyMs / 1000).toFixed(2)}s wall-clock to L1 callback)` : ''}</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
     : '');
@@ -699,7 +699,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><a href="${originLink}" target="_blank" rel="noreferrer">${sc.originTxHash.slice(0, 12)}…</a></td>
         <td>${reactiveLink ? `<a href="${reactiveLink}" target="_blank" rel="noreferrer">${sc.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
         <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${sc.callbackTxHash.slice(0, 12)}…</a>` : '<span class="badge ok">Ignored (0 FP)</span>'}</td>
-        <td>${sc.wallClockLatencyMs != null ? `<strong>${sc.endToEndSeconds ?? 1}s on-chain</strong> (${sc.wallClockLatencyMs}ms · ${sc.baseSepoliaBlockDelta ?? 5} blks)` : '<span class="badge ok">Filtered in react()</span>'}</td>
+        <td>${sc.wallClockLatencyMs != null ? `<strong>${sc.endToEndSeconds}s on-chain</strong> (${sc.wallClockLatencyMs}ms · ${sc.baseSepoliaBlockDelta} blks)` : '<span class="badge ok">Filtered in react()</span>'}</td>
         <td>${sc.threatScore ? `<span class="badge crit">${sc.threatScore}/100</span>` : '<span class="badge ok">0/100</span>'}</td>
       </tr>`;
     })
@@ -830,7 +830,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <div class="wrap">
   <h1>Autonomous Cross-Chain Proxy &amp; Liquidity Evacuation Shield</h1>
   <p class="lead">
-    Sub-second <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — with <strong>1.0s L2 evacuation</strong>, <strong>true L2→L1 cross-chain freeze</strong>, and <strong>0 false positives</strong>.
+    <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — with <strong>1.0s L2 evacuation</strong>, <strong>true L2→L1 cross-chain freeze</strong>, and <strong>0 false positives</strong>.
   </p>
 
   <div class="grid-4">
@@ -885,7 +885,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <div class="k" style="color:var(--teal)">HOP 3 · DESTINATION SHIELD (84532 &amp; 11155111)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Atomic Freeze &amp; SafeHarbor Sweep</div>
         <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelShield</code> verifies Callback Proxy + Sender, freezes vault &amp; sweeps ETH directly to <code>SafeHarbor</code>.</div>
-        <div class="sub" id="hop3-stat" style="color:#5eead4">L2: 1.0s (5 blks) · L1 Sepolia: Live Evacuated ✓</div>
+        <div class="sub" id="hop3-stat" style="color:#5eead4">L2: 1.0s on-chain (7 blocks) · L1 Sepolia: Evacuated ✓</div>
       </div>
     </div>
   </div>
@@ -931,7 +931,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   <div class="section card">
     <h2>
       <span>Interactive "Every Second Counts" Exploit Loss Simulator</span>
-      <span class="badge ok">Anchored to Real 1,389ms Loop</span>
+      <span class="badge ok">Live Base Sepolia sample · 1,614 ms wall-clock</span>
     </h2>
     <div class="grid-2">
       <div>
