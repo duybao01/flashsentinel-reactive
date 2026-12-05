@@ -190,7 +190,35 @@ const LIVE_PROOF: any = {
       "ethSepoliaEvacuationCallbackTxHash": "0x4fea70d242cdf5f8764200c560dd7bbdf320395e2a9170af1c838739c811a2a5",
       "wallClockLatencyMs": 11606,
       "evacuatedWei": "300000000000000",
-      "vault2Frozen": true
+      "vault2Frozen": true,
+      "ethSepoliaEvacuationCallbackBlock": 12276435,
+      "originTimestamp": 1796480592,
+      "callbackTimestamp": 1796480604,
+      "lasnaSystemSubscribeCount": 3,
+      "lasnaEnrollmentAdminTxCount": 0
+    }
+  },
+  "cooldownHardening": {
+    "cooldownSeconds": 5,
+    "transactions": {
+      "baseShield": {
+        "chainId": 84532,
+        "shield": "0xA2A28243a9aeD0439144F07755F924F61e1bCC2F",
+        "txHash": "0x2d67d0b7fb0902460389e1d08ef3031950bcd896b051a3d3b6d1af98bc1fc480",
+        "blockNumber": 67811359
+      },
+      "ethereumShield": {
+        "chainId": 11155111,
+        "shield": "0x3eCC00cFc2affd17932daf42fBf48378372d2339",
+        "txHash": "0x949968f45f6c96768c63a4f65ae76a12ea16fc360604164781f8f3a4eb4d7e1f",
+        "blockNumber": 12276688
+      },
+      "ethereumDynamicShield": {
+        "chainId": 11155111,
+        "shield": "0x6913904a94A9D35e1B2835b4a87Fe2767E2Ae994",
+        "txHash": "0x05eb7770214d2ea0ef8f6044d4455c4f6aa90d377e8d95a8af1f60fbb19be7f3",
+        "blockNumber": 12276689
+      }
     }
   }
 };
@@ -509,6 +537,7 @@ async function readOnChainIncidents() {
       const hex = h.slice(2);
       const w = (k: number) => hex.slice(k * 64, (k + 1) * 64);
       const tType = parseInt(w(3), 16);
+      const originTimestamp = parseInt(w(5), 16);
       return {
         index: idx,
         network,
@@ -518,10 +547,13 @@ async function readOnChainIncidents() {
         threatType: tType,
         threatLabel: typeNames[tType] || `Vector #${tType}`,
         threatScore: parseInt(w(4), 16),
-        originTimestamp: parseInt(w(5), 16),
+        originTimestamp,
         reactiveTimestamp: parseInt(w(6), 16),
         callbackTimestamp: parseInt(w(7), 16),
         endToEndSeconds: parseInt(w(8), 16),
+        latencyBasis: originTimestamp === 0
+          ? 'Lasna → Callback (on-chain Shield record)'
+          : 'Origin → Callback (block delta)',
         evacuatedWei: BigInt('0x' + w(9)).toString(),
         evidenceHash: '0x' + w(10),
       };
@@ -547,7 +579,18 @@ async function readOnChainIncidents() {
             params: [{ to: ethShield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
           }))
         );
-        ethIncidents = decodeList(eRaw, 'Ethereum Sepolia (11155111 · L1 Cross-Chain)');
+        const crossChainProof = LIVE_PROOF.crossChainProof?.execution;
+        ethIncidents = decodeList(eRaw, 'Ethereum Sepolia (11155111 · L1 Cross-Chain)').map((incident) =>
+          crossChainProof && incident.incidentId === crossChainProof.incidentId &&
+          incident.callbackTimestamp === crossChainProof.callbackTimestamp &&
+          incident.originTimestamp === 0
+            ? {
+                ...incident,
+                originToCallbackSeconds: incident.callbackTimestamp - crossChainProof.originTimestamp,
+                originToCallbackBasis: 'Origin → Callback (proof receipt block timestamps)',
+              }
+            : incident
+        );
       }
     } catch (error) {
       ethereumSepoliaError = String(error);
@@ -663,6 +706,24 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   const xExec = xc?.execution;
   const ds = telemetry.proof.dynamicSubscribeProof;
   const dsTx = ds?.transactions;
+  const baseRuns = telemetry.proof.scenarios.filter((run: any) => run.callbackTxHash &&
+    Number.isFinite(run.endToEndSeconds) && Number.isFinite(run.wallClockLatencyMs));
+  const baseSeconds = baseRuns.map((run: any) => run.endToEndSeconds);
+  const baseWallClock = baseRuns.map((run: any) => run.wallClockLatencyMs);
+  const numberFormat = new Intl.NumberFormat('en-US');
+  const dynamicSeconds = dsTx?.callbackTimestamp - dsTx?.originTimestamp;
+  const dynamicBlocks = dsTx?.ethSepoliaEvacuationCallbackBlock - dsTx?.vault2AttackBlock;
+  const measuredRoutes = [
+    baseRuns.length > 0
+      ? `Base Sepolia (n=${baseRuns.length}): ${Math.min(...baseSeconds)}s–${Math.max(...baseSeconds)}s on-chain / ${numberFormat.format(Math.min(...baseWallClock))}–${numberFormat.format(Math.max(...baseWallClock))} ms wall-clock`
+      : '',
+    Number.isFinite(xExec?.endToEndSeconds)
+      ? `Base → Ethereum L1 (n=1): ${xExec.endToEndSeconds}s Origin → Callback`
+      : '',
+    Number.isFinite(dynamicSeconds) && Number.isFinite(dynamicBlocks)
+      ? `Vault #2 (n=1): ${dynamicSeconds}s / ${dynamicBlocks} L1 block`
+      : '',
+  ].filter(Boolean);
   const totalTxCount = telemetry.proof.scenarios.reduce((acc: number, sc: any) => acc + 2 + (sc.callbackTxHash ? 1 : 0), 0)
     + (xExec?.originTxHash ? 1 : 0) + (xExec?.reactiveTxHash ? 1 : 0) + (xExec?.callbackTxHash ? 1 : 0)
     + (dsTx?.enrollVault2TxHash ? 1 : 0) + (dsTx?.lasnaDynamicSubscribeTxHash ? 1 : 0) + (dsTx?.vault2AttackTxHash ? 1 : 0) + (dsTx?.lasnaThreatDetectedTxHash ? 1 : 0) + (dsTx?.ethSepoliaEvacuationCallbackTxHash ? 1 : 0);
@@ -673,7 +734,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><a href="https://sepolia.etherscan.io/tx/${dsTx.vault2AttackTxHash}" target="_blank" rel="noreferrer">${dsTx.vault2AttackTxHash.slice(0, 12)}…</a> <span class="sub">(Enroll: <a href="https://sepolia.etherscan.io/tx/${dsTx.enrollVault2TxHash}" target="_blank" rel="noreferrer">${dsTx.enrollVault2TxHash.slice(0, 8)}…</a>)</span></td>
         <td>${dsTx.lasnaDynamicSubscribeTxHash ? `<a href="https://lasna.reactscan.net/tx/${dsTx.lasnaDynamicSubscribeTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaDynamicSubscribeTxHash.slice(0, 10)}…</a> / <a href="https://lasna.reactscan.net/tx/${dsTx.lasnaThreatDetectedTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaThreatDetectedTxHash?.slice(0, 10)}…</a>` : '—'}</td>
         <td>${dsTx.ethSepoliaEvacuationCallbackTxHash ? `<a href="https://sepolia.etherscan.io/tx/${dsTx.ethSepoliaEvacuationCallbackTxHash}" target="_blank" rel="noreferrer">${dsTx.ethSepoliaEvacuationCallbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span>` : '<span class="badge warn">Pending</span>'}</td>
-        <td><strong>${dsTx.evacuatedWei ? (Number(dsTx.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Auto-Protected'}</strong> (0 admin TXs on Lasna!)</td>
+        <td><strong>${dsTx.evacuatedWei ? (Number(dsTx.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Auto-Protected'}</strong>${Number.isFinite(dynamicSeconds) && Number.isFinite(dynamicBlocks) ? ` · ${dynamicSeconds}s Origin → Callback (block delta · ${dynamicBlocks} L1 blk · ${dsTx.lasnaEnrollmentAdminTxCount} Lasna admin TXs)` : ''}</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
     : '';
@@ -684,7 +745,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><a href="https://sepolia.basescan.org/tx/${xExec.originTxHash}" target="_blank" rel="noreferrer">${xExec.originTxHash.slice(0, 12)}…</a> <span class="sub">(Base)</span></td>
         <td>${xExec.reactiveTxHash ? `<a href="https://lasna.reactscan.net/tx/${xExec.reactiveTxHash}" target="_blank" rel="noreferrer">${xExec.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
         <td>${xExec.callbackTxHash ? `<a href="https://sepolia.etherscan.io/tx/${xExec.callbackTxHash}" target="_blank" rel="noreferrer">${xExec.callbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span>` : '<span class="badge warn">Pending</span>'}</td>
-        <td><strong>${xExec.evacuatedWei ? (Number(xExec.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Cross-Chain'}</strong>${xExec.wallClockLatencyMs ? ` (${(xExec.wallClockLatencyMs / 1000).toFixed(2)}s wall-clock to L1 callback)` : ''}</td>
+        <td><strong>${xExec.evacuatedWei ? (Number(xExec.evacuatedWei) / 1e18).toFixed(4) + ' ETH rescued' : 'Cross-Chain'}</strong> · <strong>${xExec.endToEndSeconds}s Origin → Callback (block delta)</strong>${xExec.wallClockLatencyMs ? ` (${(xExec.wallClockLatencyMs / 1000).toFixed(2)}s wall-clock)` : ''}</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
     : '');
@@ -699,7 +760,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <td><a href="${originLink}" target="_blank" rel="noreferrer">${sc.originTxHash.slice(0, 12)}…</a></td>
         <td>${reactiveLink ? `<a href="${reactiveLink}" target="_blank" rel="noreferrer">${sc.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
         <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${sc.callbackTxHash.slice(0, 12)}…</a>` : '<span class="badge ok">Ignored (0 FP)</span>'}</td>
-        <td>${sc.wallClockLatencyMs != null ? `<strong>${sc.endToEndSeconds}s on-chain</strong> (${sc.wallClockLatencyMs}ms · ${sc.baseSepoliaBlockDelta} blks)` : '<span class="badge ok">Filtered in react()</span>'}</td>
+        <td>${sc.wallClockLatencyMs != null ? `<strong>${sc.endToEndSeconds}s Origin → Callback (block delta)</strong> (${sc.wallClockLatencyMs}ms wall · ${sc.baseSepoliaBlockDelta} blks)` : '<span class="badge ok">Filtered in react()</span>'}</td>
         <td>${sc.threatScore ? `<span class="badge crit">${sc.threatScore}/100</span>` : '<span class="badge ok">0/100</span>'}</td>
       </tr>`;
     })
@@ -830,7 +891,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <div class="wrap">
   <h1>Autonomous Cross-Chain Proxy &amp; Liquidity Evacuation Shield</h1>
   <p class="lead">
-    <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — with <strong>1.0s L2 evacuation</strong>, <strong>true L2→L1 cross-chain freeze</strong>, and <strong>0 false positives</strong>.
+    <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — verified at <strong>1s–2s Base L2</strong>, <strong>10s L2→L1</strong>, and <strong>12s Dynamic Subscribe</strong> (0 false positives).
   </p>
 
   <div class="grid-4">
@@ -851,7 +912,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     </div>
     <div class="card">
       <div class="k">Verified On-Chain Proof</div>
-      <div class="v" style="color:var(--teal)">1.0s L2 · 3 Chains</div>
+      <div class="v" style="color:var(--teal)">1s–2s L2 · 10s L2→L1</div>
       <div class="sub">${totalTxCount} Live TX Receipts · 0 FP</div>
     </div>
   </div>
@@ -868,14 +929,14 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <p id="exportBundleStatus" role="status" class="sub"></p>
     <div class="pipeline">
       <div class="hop-box alert" id="hop1">
-        <div class="k" style="color:var(--crit)">HOP 1 · BASE SEPOLIA (84532 · t = 0ms)</div>
+        <div class="k" style="color:var(--crit)">HOP 1 · BASE SEPOLIA (84532 · Origin Trigger)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Malicious EIP-1967 Signal</div>
         <div style="font-size:12.5px;color:#cbd5e1"><code>MonitoredDeFiVault</code> emits <code>Upgraded</code>, <code>AdminChanged</code>, or <code>LargeDrainDetected</code> with <code>block.timestamp</code>.</div>
         <div class="sub" id="hop1-stat" style="color:#fda4af">Origin Chain 84532 · ~200ms blocks</div>
       </div>
       <div class="pipe-arrow" id="arr1">──▶</div>
       <div class="hop-box" id="hop2">
-        <div class="k" style="color:var(--cyan)">HOP 2 · REACTIVE LASNA (5318007 · t ≈ 420ms)</div>
+        <div class="k" style="color:var(--cyan)">HOP 2 · REACTIVE LASNA (5318007 · react() / onlySystem)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Autonomous Omni Threat Engine</div>
         <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelReactive</code> (<code>onlySystem</code>) filters allowlists (0 FP), routes cross-chain targets &amp; calls <code>requestCallbackV_1_0</code>.</div>
         <div class="sub" id="hop2-stat" style="color:#7dd3fc">Zero Off-Chain Bots · Dynamic Subscribe</div>
@@ -885,7 +946,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
         <div class="k" style="color:var(--teal)">HOP 3 · DESTINATION SHIELD (84532 &amp; 11155111)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Atomic Freeze &amp; SafeHarbor Sweep</div>
         <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelShield</code> verifies Callback Proxy + Sender, freezes vault &amp; sweeps ETH directly to <code>SafeHarbor</code>.</div>
-        <div class="sub" id="hop3-stat" style="color:#5eead4">L2: 1s (7 blks) · L1 Sepolia: Evacuated ✓</div>
+        <div class="sub" id="hop3-stat" style="color:#5eead4">Base L2: 1s–2s · L2→L1: 10s · DynSub: 12s</div>
       </div>
     </div>
   </div>
@@ -929,10 +990,8 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 
   <!-- INTERACTIVE EXPLOIT LOSS SIMULATOR -->
   <div class="section card">
-    <h2>
-      <span>Interactive "Every Second Counts" Exploit Loss Simulator</span>
-      <span class="badge ok">Live Base Sepolia sample · 1,614 ms wall-clock</span>
-    </h2>
+    <h2>Illustrative Sensitivity Model (Assumed Parameters — Not a Live Keeper Benchmark)</h2>
+    ${measuredRoutes.length ? `<p class="sub" style="margin:0 0 14px"><strong>Measured testnet runs</strong> · ${measuredRoutes.join(' · ')}</p>` : ''}
     <div class="grid-2">
       <div>
         <div class="k">Protected Vault TVL: <strong id="tvlLabel" style="color:#fff">\$10,000,000</strong></div>
@@ -1037,11 +1096,13 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <span class="badge ok">Zero Off-Chain Infra · Self-Expanding Registry</span>
     </h2>
     <p style="color:var(--muted);font-size:13px">Any EVM vault inherits <code>FlashSentinelProtected</code> and calls <code>Registry.enrollVault()</code> once. Reactive Lasna automatically calls <code>SYSTEM.subscribe()</code> inside <code>react()</code> with zero admin transactions.</p>
-    <pre style="margin-top:8px;color:#7efce8">import {FlashSentinelProtected} from "@flashsentinel/contracts/interfaces/IFlashSentinelGuard.sol";
+    <pre style="margin-top:8px;color:#7efce8">// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.29;
+import {FlashSentinelProtected} from "./contracts/interfaces/IFlashSentinelGuard.sol";
 
 contract MyDeFiVault is FlashSentinelProtected {
     constructor(address shield, address safeHarbor) FlashSentinelProtected(shield, safeHarbor) {}
-    function withdraw(uint256 amt) external whenNotSentinelFrozen { /* ... */ }
+    function deposit() external payable whenNotSentinelFrozen {}
 }</pre>
   </div>
 
@@ -1086,19 +1147,19 @@ async function readApiJson(response) {
   return data;
 }
 
-// Interactive 3-Hop Packet Trace Animation
+// Interactive 3-Hop Packet Trace Animation (uses verified on-chain receipts & block deltas)
 document.getElementById('replayTraceBtn').addEventListener('click', () => {
   const hops = ['hop1', 'hop2', 'hop3'];
   hops.forEach((h) => document.getElementById(h).classList.remove('active'));
   document.getElementById('hop1').classList.add('active');
-  document.getElementById('hop1-stat').textContent = '⚡ [t=0ms] Upgraded(0x...CAFE) emitted on Base Sepolia!';
+  document.getElementById('hop1-stat').textContent = 'Base #67792416: Upgraded(0x…dEaD) · Cross-Chain #67793086: Upgraded(0x…bEEF)';
   setTimeout(() => {
     document.getElementById('hop2').classList.add('active');
-    document.getElementById('hop2-stat').textContent = '⚡ [t=420ms] Lasna react() ThreatScore=100 -> requestCallbackV_1_0!';
+    document.getElementById('hop2-stat').textContent = 'Lasna react(): ThreatScore=100 → SYSTEM.requestCallbackV_1_0 (0 off-chain bots)';
   }, 600);
   setTimeout(() => {
     document.getElementById('hop3').classList.add('active');
-    document.getElementById('hop3-stat').textContent = '✓ [t=1,000ms] Vault FROZEN & Funds Swept to SafeHarbor!';
+    document.getElementById('hop3-stat').textContent = 'Verified: 1s–2s Base L2 · 10s L2→L1 · 12s DynSub (Origin→Callback block delta)';
   }, 1300);
 });
 
@@ -1135,26 +1196,26 @@ function updateSimulator() {
   document.getElementById('tvlLabel').textContent = '$' + tvl.toLocaleString('en-US');
   document.getElementById('drainLabel').textContent = drainPctPerBlk.toFixed(1) + '% TVL / 200 ms interval';
   const modes = [
-    { name: 'FlashSentinel (1.0s · 5 intervals)', blocks: 5, color: '#00f5d4' },
-    { name: 'Off-Chain Bot (45s · 225 intervals)', blocks: 225, color: '#f59e0b' },
-    { name: 'Manual Multisig (15m · 4500 intervals)', blocks: 4500, color: '#ff4d6d' },
+    { name: 'Shield scenario (assume 1.0s · 5 intervals)', intervals: 5, color: '#00f5d4' },
+    { name: 'Keeper scenario (assume 45s · 225 intervals)', intervals: 225, color: '#f59e0b' },
+    { name: 'Multisig scenario (assume 15m · 4,500 intervals)', intervals: 4500, color: '#ff4d6d' },
   ];
   const rows = modes.map((m) => {
-    const lostFrac = Math.min(1, (m.blocks * drainPctPerBlk) / 100);
+    const lostFrac = Math.min(1, (m.intervals * drainPctPerBlk) / 100);
     const saved = Math.round(tvl * (1 - lostFrac));
     return { ...m, saved, savedPct: Math.round((1 - lostFrac) * 100) };
   });
   const savedDelta = rows[0].saved - rows[1].saved;
   document.getElementById('simStats').innerHTML =
-    'The model gives FlashSentinel 1.0s to react, saving <strong style="color:#00f5d4">$' +
-    rows[0].saved.toLocaleString('en-US') + ' (' + rows[0].savedPct + '%)</strong> — <strong style="color:#38bdf8">+$' +
-    savedDelta.toLocaleString('en-US') + ' more rescued</strong> than a 45-second off-chain bot.';
+    'Modeled funds remaining at the assumed 1.0s response: <strong style="color:#00f5d4">$' +
+    rows[0].saved.toLocaleString('en-US') + ' (' + rows[0].savedPct + '%)</strong>. The gap between the 1.0s and 45s scenarios is <strong style="color:#38bdf8">$' +
+    savedDelta.toLocaleString('en-US') + '</strong> at these settings.';
 
   const svg = document.getElementById('simChart');
-  let html = '<text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="700">FUNDS RESCUED TO SAFEHARBOR (% OF VAULT TVL)</text>';
+  let html = '<text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="700">FUNDS REMAINING AT RESPONSE (% OF MODELED TVL)</text>';
   rows.forEach((r, i) => {
     const y = 44 + i * 48;
-    const w = Math.max(4, Math.round((r.savedPct / 100) * 315));
+    const w = Math.round((r.savedPct / 100) * 315);
     html += '<text x="16" y="' + (y + 12) + '" fill="#e2e8f0" font-size="12" font-weight="600">' + r.name + '</text>';
     html += '<rect x="16" y="' + (y + 20) + '" width="315" height="16" rx="5" fill="#1b283f" />';
     html += '<rect x="16" y="' + (y + 20) + '" width="' + w + '" height="16" rx="5" fill="' + r.color + '" />';
@@ -1228,7 +1289,9 @@ async function loadEvmIncidents() {
         '<td><span class="badge ' + (inc.network.includes('11155111') ? 'ok' : 'warn') + '">' + inc.network + '</span></td>' +
         '<td><strong>' + inc.threatLabel + '</strong></td>' +
         '<td><span class="badge crit">' + inc.threatScore + '/100</span></td>' +
-        '<td><strong style="color:#00f5d4">' + inc.endToEndSeconds + 's on-chain</strong></td>' +
+        '<td>' + (inc.originToCallbackSeconds == null ? '' :
+          '<strong style="color:#00f5d4">' + inc.originToCallbackSeconds + 's</strong> <span class="sub">' + inc.originToCallbackBasis + '</span><br>') +
+          '<strong style="color:#00f5d4">' + inc.endToEndSeconds + 's</strong> <span class="sub">' + inc.latencyBasis + '</span></td>' +
         '<td><code>' + inc.evacuatedWei + ' wei</code></td>' +
         '<td><code>' + inc.incidentId.slice(0, 14) + '…</code> · <code>' + inc.evidenceHash.slice(0, 12) + '…</code></td>' +
       '</tr>'

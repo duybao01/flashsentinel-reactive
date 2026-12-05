@@ -148,7 +148,35 @@
       "ethSepoliaEvacuationCallbackTxHash": "0x4fea70d242cdf5f8764200c560dd7bbdf320395e2a9170af1c838739c811a2a5",
       "wallClockLatencyMs": 11606,
       "evacuatedWei": "300000000000000",
-      "vault2Frozen": true
+      "vault2Frozen": true,
+      "ethSepoliaEvacuationCallbackBlock": 12276435,
+      "originTimestamp": 1796480592,
+      "callbackTimestamp": 1796480604,
+      "lasnaSystemSubscribeCount": 3,
+      "lasnaEnrollmentAdminTxCount": 0
+    }
+  },
+  "cooldownHardening": {
+    "cooldownSeconds": 5,
+    "transactions": {
+      "baseShield": {
+        "chainId": 84532,
+        "shield": "0xA2A28243a9aeD0439144F07755F924F61e1bCC2F",
+        "txHash": "0x2d67d0b7fb0902460389e1d08ef3031950bcd896b051a3d3b6d1af98bc1fc480",
+        "blockNumber": 67811359
+      },
+      "ethereumShield": {
+        "chainId": 11155111,
+        "shield": "0x3eCC00cFc2affd17932daf42fBf48378372d2339",
+        "txHash": "0x949968f45f6c96768c63a4f65ae76a12ea16fc360604164781f8f3a4eb4d7e1f",
+        "blockNumber": 12276688
+      },
+      "ethereumDynamicShield": {
+        "chainId": 11155111,
+        "shield": "0x6913904a94A9D35e1B2835b4a87Fe2767E2Ae994",
+        "txHash": "0x05eb7770214d2ea0ef8f6044d4455c4f6aa90d377e8d95a8af1f60fbb19be7f3",
+        "blockNumber": 12276689
+      }
     }
   }
 }

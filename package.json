@@ -2,7 +2,7 @@
   "name": "flashsentinel-reactive",
   "version": "1.0.0",
   "type": "module",
-  "description": "FlashSentinel — Sub-Second Autonomous EIP-1967 Proxy Upgrade & Liquidity Evacuation Shield built on Base Sepolia (~200ms blocks) and Reactive Network (Lasna).",
+  "description": "FlashSentinel — Autonomous EIP-1967 Proxy Upgrade & Liquidity Evacuation Shield built on Base Sepolia (~200ms blocks), Reactive Network (Lasna), and Ethereum Sepolia.",
   "scripts": {
     "compile": "node scripts/compile.mjs",
     "test": "npm run compile && node --test test/*.test.mjs",
