@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { Agent, request } from 'node:https';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
 import { compileAll } from './compile.mjs';
@@ -37,28 +39,63 @@ const EVENT_IFACE = new ethers.Interface([
 const SHIELD_IFACE = new ethers.Interface(['function cooldownSeconds() view returns (uint64)']);
 const sameAddr = (a, b) => Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
 
-async function rpc(urls, method, params = []) {
-  let lastErr;
-  for (const url of urls) {
+const READ_ATTEMPTS = 3;
+const READ_TIMEOUT_MS = 12_000;
+const READ_BACKOFF_MS = 300;
+const lasnaAgent = new Agent({ keepAlive: true, maxSockets: 2 });
+
+async function retryRead(label, urls, read) {
+  const failures = [];
+  let cause;
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt += 1) {
+    const url = urls[attempt % urls.length];
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error.message || 'RPC error');
-      if ((method === 'eth_getTransactionReceipt' || method === 'eth_getBlockByNumber') && !data.result) {
-        throw new Error(`Null ${method} on ${url}`);
-      }
-      return data.result;
-    } catch (e) {
-      lastErr = e;
+      return await read(url, AbortSignal.timeout(READ_TIMEOUT_MS));
+    } catch (error) {
+      cause = error;
+      failures.push(`${url}: ${error.message}${error.cause?.code ? ` (${error.cause.code})` : ''}`);
+      if (attempt + 1 < READ_ATTEMPTS) await delay(READ_BACKOFF_MS * (attempt + 1));
     }
   }
-  throw new Error(`${method} on ${urls.at(-1)}: ${lastErr?.message} (${lastErr?.cause?.code ?? 'RPC error'})`, { cause: lastErr });
+  throw new Error(`${label} failed after ${READ_ATTEMPTS} attempts: ${failures.join(' | ')}`, { cause });
+}
+
+async function postLasna(url, headers, body, signal) {
+  // Reuse a limited number of sockets and apply the attempt deadline during connection setup.
+  const response = await new Promise((resolve, reject) => {
+    const req = request(url, {
+      agent: lasnaAgent, method: 'POST', signal,
+      headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
+    }, resolve);
+    req.once('error', reject);
+    req.end(body);
+  });
+  if (response.statusCode !== 200) {
+    response.resume();
+    throw new Error(`HTTP ${response.statusCode}`);
+  }
+  let text = '';
+  response.setEncoding('utf8');
+  for await (const chunk of response) text += chunk;
+  return JSON.parse(text);
+}
+
+async function rpc(urls, method, params = []) {
+  const headers = { 'Content-Type': 'application/json' };
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+  return retryRead(method, urls, async (url, signal) => {
+    let data;
+    if (urls === LASNA_RPCS) {
+      data = await postLasna(url, headers, body, signal);
+    } else {
+      const res = await fetch(url, { method: 'POST', headers, body, signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    }
+    if (data.error) throw new Error(data.error.message || 'RPC error');
+    if (data.result == null) throw new Error('Missing JSON-RPC result');
+    return data.result;
+  });
 }
 
 const blockCache = new Map();
@@ -149,10 +186,11 @@ assert.equal(sourcifyChecks.length, 8);
 async function verifySourcify([, rpcs, address]) {
   const chainId = rpcs === BASE_RPCS ? '84532' : '11155111';
   const label = `Sourcify ${chainId}/${address}`;
-  const response = await fetch(`https://sourcify.dev/server/v2/contract/${chainId}/${address}`,
-    { signal: AbortSignal.timeout(8000) }).catch((cause) => { throw new Error(`${label}: ${cause.message}`, { cause }); });
-  assert.equal(response.status, 200, `${label} HTTP ${response.status}`);
-  const match = await response.json();
+  const match = await retryRead(label, [`https://sourcify.dev/server/v2/contract/${chainId}/${address}`], async (url, signal) => {
+    const response = await fetch(url, { signal });
+    assert.equal(response.status, 200, `HTTP ${response.status}`);
+    return response.json();
+  });
   assert.ok(match.chainId === chainId && sameAddr(match.address, address), `${label} wrong contract`);
   assert.deepEqual([match.match, match.creationMatch, match.runtimeMatch],
     ['exact_match', 'exact_match', 'exact_match'], `${label} exact_match required`);

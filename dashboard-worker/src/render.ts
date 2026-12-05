@@ -66,13 +66,6 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
   const crossSec = xExec?.endToEndSeconds ?? 10;
   const crossLasnaDelta = xExec ? xExec.callbackTimestamp - xExec.reactiveTimestamp : 11;
 
-  const knownCompatibleVaults = [
-    telemetry.proof.contracts.MonitoredDeFiVault,
-    xc?.contracts?.EthSepoliaTreasuryVault,
-    ds?.contracts?.EthSepoliaVault2,
-  ].filter((v): v is string => typeof v === 'string' && /^0x[0-9a-f]{40}$/i.test(v))
-    .map((v) => v.toLowerCase());
-
   const totalTxCount = telemetry.proof.scenarios.reduce((acc, sc) => acc + 2 + ('callbackTxHash' in sc && sc.callbackTxHash ? 1 : 0), 0)
     + (xExec?.originTxHash ? 1 : 0) + (xExec?.reactiveTxHash ? 1 : 0) + (xExec?.callbackTxHash ? 1 : 0)
     + (dsTx?.enrollVault2TxHash ? 1 : 0) + (dsTx?.lasnaDynamicSubscribeTxHash ? 1 : 0)
@@ -1378,7 +1371,6 @@ let lastSafeTxBuilderString = null;
 let scanRequest = 0;
 let enrolling = false;
 const ENROLLMENT_NETWORKS = ${JSON.stringify(ENROLLMENT_NETWORKS)};
-const KNOWN_COMPATIBLE_VAULTS = new Set(${JSON.stringify(knownCompatibleVaults)});
 const ADAPTER_URL = ${JSON.stringify(ADAPTER_URL)};
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/i;
 const ZERO_ADDR_RE = /^0x0{40}$/i;
@@ -1494,35 +1486,7 @@ function resolveCompatibility(j) {
       note: j.recommendedAction || 'No contract bytecode found at this address.',
     };
   }
-  const cObj = j.compatibility && typeof j.compatibility === 'object' ? j.compatibility : null;
-  const explicitBool = typeof j.compatible === 'boolean' ? j.compatible
-    : typeof j.shieldCompatible === 'boolean' ? j.shieldCompatible
-    : typeof j.flashSentinelCompatible === 'boolean' ? j.flashSentinelCompatible
-    : typeof j.supportsEmergencyFreezeAndEvacuate === 'boolean' ? j.supportsEmergencyFreezeAndEvacuate
-    : typeof cObj?.compatible === 'boolean' ? cObj.compatible
-    : typeof cObj?.isCompatible === 'boolean' ? cObj.isCompatible
-    : typeof j.requiresAdapter === 'boolean' ? !j.requiresAdapter
-    : typeof j.adapterRequired === 'boolean' ? !j.adapterRequired
-    : typeof cObj?.requiresAdapter === 'boolean' ? !cObj.requiresAdapter
-    : null;
-  const explicitLabel = typeof j.compatibility === 'string' ? j.compatibility
-    : typeof j.compatibilityLabel === 'string' ? j.compatibilityLabel
-    : typeof j.compatibilityStatus === 'string' ? j.compatibilityStatus
-    : typeof cObj?.label === 'string' ? cObj.label
-    : typeof cObj?.status === 'string' ? cObj.status
-    : null;
-  const explicitNote = typeof cObj?.reason === 'string' ? cObj.reason
-    : typeof cObj?.note === 'string' ? cObj.note
-    : typeof j.compatibilityNote === 'string' ? j.compatibilityNote
-    : null;
-
-  if (explicitBool === true) {
-    return { badgeClass: 'ok', label: explicitLabel || 'Compatible', needsAdapter: false, note: explicitNote || j.recommendedAction || '' };
-  }
-  if (explicitBool === false) {
-    return { badgeClass: 'warn', label: explicitLabel || 'Requires ERC-4626 Adapter', needsAdapter: true, note: explicitNote || j.recommendedAction || '' };
-  }
-  if (KNOWN_COMPATIBLE_VAULTS.has(String(j.address || '').toLowerCase())) {
+  if (j.compatibility === 'COMPATIBLE_VAULT') {
     return { badgeClass: 'ok', label: 'Compatible', needsAdapter: false, note: j.recommendedAction || '' };
   }
   return {
@@ -1565,9 +1529,9 @@ function renderStructuredInspect(j) {
     : '';
 
   const policy = j.recommendedPolicy || {};
-  const calldata = policy.enrollVaultCalldata || j.enrollVaultCalldata || null;
-  const castCommand = j.castCommand || policy.castCommand || j.onboarding?.castCommand || null;
-  const safeTxRaw = j.safeTxBuilderJson || policy.safeTxBuilderJson || j.onboarding?.safeTxBuilderJson || null;
+  const calldata = policy.enrollVaultCalldata;
+  const castCommand = j.castCommand;
+  const safeTxRaw = j.safeTxBuilderJson;
   const safeTxStr = safeTxRaw ? (typeof safeTxRaw === 'string' ? safeTxRaw : JSON.stringify(safeTxRaw, null, 2)) : null;
   if (safeTxStr) lastSafeTxBuilderString = safeTxStr;
 
@@ -1613,7 +1577,7 @@ function renderStructuredInspect(j) {
     '<div class="inspect-grid">' +
       '<div class="inspect-tile"><div class="k">Proxy Type</div><div class="inspect-val">' + esc(j.proxyStandard) + '</div><div style="margin-top:6px">' + slotBadge + '</div></div>' +
       '<div class="inspect-tile"><div class="k">Implementation</div><div class="inspect-val">' + implHtml + '</div>' + beaconHtml + '<div class="sub">' + esc(j.chain) + ' · ' + esc(j.bytecodeBytes) + ' B</div></div>' +
-      '<div class="inspect-tile"><div class="k">Proxy Admin</div><div class="inspect-val">' + adminHtml + '</div><div style="margin-top:6px">' + adminBadge + '</div></div>' +
+      '<div class="inspect-tile"><div class="k">Proxy Admin</div><div class="inspect-val">' + adminHtml + '</div><div style="margin-top:6px">' + adminBadge + '</div><div class="sub">' + esc(j.adminRisk) + '</div></div>' +
       '<div class="inspect-tile"><div class="k">Shield Compatibility</div><div style="margin-top:6px"><span class="badge ' + esc(compat.badgeClass) + '">' + esc(compat.label) + '</span></div>' + adapterLinkHtml + '<div class="sub">' + esc(compat.note) + '</div></div>' +
     '</div>' +
     extrasHtml;
