@@ -8,6 +8,7 @@ import { MonitoredDeFiVault } from "../contracts/MonitoredDeFiVault.sol";
 import { FlashSentinelRegistry } from "../contracts/FlashSentinelRegistry.sol";
 import { FlashSentinelReactive } from "../contracts/FlashSentinelReactive.sol";
 import { FlashSentinelShield } from "../contracts/FlashSentinelShield.sol";
+import { FlashSentinelProtected } from "../contracts/interfaces/IFlashSentinelGuard.sol";
 
 interface Vm {
     function etch(address target, bytes calldata code) external;
@@ -15,6 +16,78 @@ interface Vm {
     function prank(address msgSender) external;
     function deal(address who, uint256 newBalance) external;
     function expectRevert(bytes calldata revertData) external;
+}
+
+contract ProtectedVaultFixture is FlashSentinelProtected {
+    constructor(address shield, address harbor, bool selfHarbor)
+        FlashSentinelProtected(shield, selfHarbor ? address(this) : harbor)
+    {}
+
+    function deposit() external payable whenNotSentinelFrozen {}
+}
+
+contract FlashSentinelProtectedTest {
+    Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    address internal constant SHIELD = address(0x51E1D);
+    address payable internal constant SAFE_HARBOR = payable(address(0x5AFE));
+    bytes32 internal constant INCIDENT = keccak256("protected-vault-incident");
+    uint256 internal constant DEPOSIT = 1.5 ether;
+    ProtectedVaultFixture internal vault;
+
+    function setUp() public {
+        vault = new ProtectedVaultFixture(SHIELD, SAFE_HARBOR, false);
+    }
+
+    function testRejectsInvalidConstructorAddresses() public {
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "ZERO_SHIELD"));
+        new ProtectedVaultFixture(address(0), SAFE_HARBOR, false);
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "INVALID_SAFE_HARBOR"));
+        new ProtectedVaultFixture(SHIELD, address(0), false);
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "INVALID_SAFE_HARBOR"));
+        new ProtectedVaultFixture(SHIELD, SAFE_HARBOR, true);
+    }
+
+    function testRejectsUnauthorizedCallerAndUnexpectedSafeHarbor() public {
+        vm.deal(address(this), DEPOSIT);
+        vault.deposit{ value: DEPOSIT }();
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "ONLY_FLASH_SENTINEL_SHIELD"));
+        vault.emergencyFreezeAndEvacuate(SAFE_HARBOR, INCIDENT);
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "UNEXPECTED_SAFE_HARBOR"));
+        vm.prank(SHIELD);
+        vault.emergencyFreezeAndEvacuate(payable(address(this)), INCIDENT);
+
+        require(!vault.frozen(), "VAULT_MUST_STAY_ACTIVE");
+        require(vault.lastThreatEventTimestamp() == 0, "THREAT_TIMESTAMP_CHANGED");
+        require(address(vault).balance == DEPOSIT, "VAULT_BALANCE_CHANGED");
+    }
+
+    function testShieldSweepsEthAndFreezesGuardedDeposits() public {
+        uint64 timestamp = 1_796_001_000;
+        vm.warp(timestamp);
+        vm.deal(address(this), DEPOSIT);
+        vault.deposit{ value: DEPOSIT }();
+        uint256 harborBefore = SAFE_HARBOR.balance;
+
+        require(vault.sentinelShield() == SHIELD, "WRONG_SHIELD");
+        vm.prank(SHIELD);
+        uint256 evacuated = vault.emergencyFreezeAndEvacuate(SAFE_HARBOR, INCIDENT);
+        require(evacuated == DEPOSIT, "WRONG_EVACUATED_AMOUNT");
+        require(address(vault).balance == 0, "VAULT_BALANCE_REMAINS");
+        require(SAFE_HARBOR.balance == harborBefore + DEPOSIT, "HARBOR_BALANCE_MISMATCH");
+        require(vault.frozen(), "VAULT_NOT_FROZEN");
+        require(vault.lastThreatEventTimestamp() == timestamp, "WRONG_THREAT_TIMESTAMP");
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "FLASH_SENTINEL_VAULT_FROZEN"));
+        vault.deposit();
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "FLASH_SENTINEL_VAULT_FROZEN"));
+        vm.prank(SHIELD);
+        vault.emergencyFreezeAndEvacuate(SAFE_HARBOR, INCIDENT);
+    }
 }
 
 contract MockOmniSystemForFoundry {

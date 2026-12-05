@@ -203,6 +203,88 @@ async function createLocalChain(initialTimestamp = 1796000000n) {
   return { fund, setCode, getBalance, sendTx, callView, getStorageAt, advanceTime, deploy };
 }
 
+function compileProtectedVault() {
+  const guardPath = 'contracts/interfaces/IFlashSentinelGuard.sol';
+  const fixturePath = 'ProtectedVaultFixture.sol';
+  const output = JSON.parse(solc.compile(JSON.stringify({
+    language: 'Solidity',
+    sources: {
+      [guardPath]: { content: fs.readFileSync(path.resolve(__dirname, '..', guardPath), 'utf8') },
+      [fixturePath]: { content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.29;
+import {FlashSentinelProtected} from "${guardPath}";
+
+contract ProtectedVaultFixture is FlashSentinelProtected {
+    constructor(address shield, address harbor, bool selfHarbor)
+        FlashSentinelProtected(shield, selfHarbor ? address(this) : harbor) {}
+
+    function deposit() external payable whenNotSentinelFrozen {}
+}` },
+    },
+    settings: { evmVersion: 'cancun', outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object'] } } },
+  })));
+  const errors = (output.errors ?? []).filter((error) => error.severity === 'error');
+  assert.equal(errors.length, 0, errors.map((error) => error.formattedMessage).join('\n'));
+  const fixture = output.contracts[fixturePath].ProtectedVaultFixture;
+  return { abi: fixture.abi, bytecode: '0x' + fixture.evm.bytecode.object };
+}
+
+test('FlashSentinelProtected rejects invalid constructor addresses', async () => {
+  const chain = await createLocalChain();
+  const deployer = ethers.Wallet.createRandom();
+  const harbor = ethers.Wallet.createRandom().address;
+  await chain.fund(deployer);
+  const fixture = compileProtectedVault();
+
+  await assert.rejects(chain.deploy(deployer, fixture, [ethers.ZeroAddress, harbor, false]), /ZERO_SHIELD/);
+  await assert.rejects(chain.deploy(deployer, fixture, [deployer.address, ethers.ZeroAddress, false]), /INVALID_SAFE_HARBOR/);
+  await assert.rejects(chain.deploy(deployer, fixture, [deployer.address, harbor, true]), /INVALID_SAFE_HARBOR/);
+});
+
+test('FlashSentinelProtected restricts evacuation and freezes guarded deposits after sweeping ETH', async () => {
+  const timestamp = 1796001000n;
+  const chain = await createLocalChain(timestamp);
+  const shield = ethers.Wallet.createRandom();
+  const depositor = ethers.Wallet.createRandom();
+  const harbor = ethers.Wallet.createRandom().address;
+  await chain.fund(shield);
+  await chain.fund(depositor);
+  const fixture = compileProtectedVault();
+  const { address, iface } = await chain.deploy(shield, fixture, [shield.address, harbor, false]);
+  const deposit = { to: address, data: iface.encodeFunctionData('deposit'), value: ethers.parseEther('1.5') };
+  const incident = ethers.id('protected-vault-incident');
+  const evacuation = {
+    to: address,
+    data: iface.encodeFunctionData('emergencyFreezeAndEvacuate', [harbor, incident]),
+  };
+
+  assert.equal(await chain.callView(address, iface, 'sentinelShield'), shield.address);
+  await chain.sendTx(depositor, deposit);
+  await assert.rejects(chain.sendTx(depositor, evacuation), /ONLY_FLASH_SENTINEL_SHIELD/);
+  await assert.rejects(chain.sendTx(shield, {
+    to: address,
+    data: iface.encodeFunctionData('emergencyFreezeAndEvacuate', [depositor.address, incident]),
+  }), /UNEXPECTED_SAFE_HARBOR/);
+  assert.equal(await chain.callView(address, iface, 'frozen'), false);
+  assert.equal(await chain.callView(address, iface, 'lastThreatEventTimestamp'), 0n);
+  assert.equal(await chain.getBalance(address), deposit.value);
+
+  const harborBefore = await chain.getBalance(harbor);
+  const { logs } = await chain.sendTx(shield, evacuation);
+  assert.equal(await chain.getBalance(address), 0n);
+  assert.equal(await chain.getBalance(harbor) - harborBefore, deposit.value);
+  assert.equal(await chain.callView(address, iface, 'frozen'), true);
+  assert.equal(await chain.callView(address, iface, 'lastThreatEventTimestamp'), timestamp);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].address, address);
+  const event = iface.parseLog(logs[0]);
+  assert.equal(event.name, 'EmergencyFrozenAndEvacuated');
+  assert.deepEqual(event.args.toArray(), [incident, harbor, deposit.value, timestamp]);
+
+  await assert.rejects(chain.sendTx(depositor, deposit), /FLASH_SENTINEL_VAULT_FROZEN/);
+  await assert.rejects(chain.sendTx(shield, evacuation), /FLASH_SENTINEL_VAULT_FROZEN/);
+});
+
 function logToOmniRecord(chainId, log) {
   return {
     chainId: BigInt(chainId),
