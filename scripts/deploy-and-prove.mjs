@@ -26,6 +26,7 @@ async function sleep(ms) {
 
 async function waitForReactiveLog(reactiveContract, eventName, minCountFn, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
+  let lastError;
   while (Date.now() < deadline) {
     try {
       const count = Number(await minCountFn());
@@ -41,20 +42,22 @@ async function waitForReactiveLog(reactiveContract, eventName, minCountFn, timeo
           return {
             reactiveTxHash: last.transactionHash,
             reactiveBlockNumber: last.blockNumber,
+            incidentId: last.args.incidentId,
             detectedAtMs: Date.now(),
           };
         }
       }
-    } catch {
-      // retry
+    } catch (error) {
+      lastError = error;
     }
     await sleep(1000);
   }
-  return null;
+  throw new Error(`Timed out waiting for Lasna ${eventName} log`, { cause: lastError });
 }
 
 async function waitForShieldIncident(shieldContract, expectedCount, originIncludedMs, timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs;
+  let lastError;
   while (Date.now() < deadline) {
     try {
       const count = Number(await shieldContract.getIncidentCount());
@@ -67,11 +70,16 @@ async function waitForShieldIncident(shieldContract, expectedCount, originInclud
           Math.max(0, latestBlock - 180),
           latestBlock
         );
-        const cbTxHash = logs[0]?.transactionHash || null;
+        const callbackLog = logs[0];
+        if (!callbackLog) {
+          await sleep(1000);
+          continue;
+        }
         return {
           detectedMs,
           wallClockLatencyMs: detectedMs - originIncludedMs,
-          callbackTxHash: cbTxHash,
+          callbackTxHash: callbackLog.transactionHash,
+          callbackBlockNumber: callbackLog.blockNumber,
           onChainRecord: {
             incidentId: rec.incidentId,
             threatType: Number(rec.threatType),
@@ -84,19 +92,23 @@ async function waitForShieldIncident(shieldContract, expectedCount, originInclud
           },
         };
       }
-    } catch {
-      // retry
+    } catch (error) {
+      lastError = error;
     }
     await sleep(1000);
   }
-  throw new Error(`Timed out waiting for Reactive callback incident #${expectedCount}`);
+  throw new Error(`Timed out waiting for Reactive callback incident #${expectedCount}`, { cause: lastError });
 }
 
 async function main() {
   loadEnv();
   const pk = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!pk || pk.includes('YOUR_')) {
-    throw new Error('Set DEPLOYER_PRIVATE_KEY in .env (run `npm run wallet:new` first).');
+  if (!/^(?:0x)?[0-9a-f]{64}$/i.test(pk ?? '')) {
+    throw new Error('Set a valid DEPLOYER_PRIVATE_KEY (run `npm run wallet:new` first).');
+  }
+  const safeHarbor = process.env.SAFE_HARBOR_ADDRESS;
+  if (!safeHarbor || !ethers.isAddress(safeHarbor) || ethers.getAddress(safeHarbor) === ethers.ZeroAddress) {
+    throw new Error('Set SAFE_HARBOR_ADDRESS to a nonzero address under your control.');
   }
 
   const baseRpc = process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org';
@@ -113,7 +125,6 @@ async function main() {
   const baseWallet = new ethers.Wallet(pk, baseProvider);
   const ethWallet = new ethers.Wallet(pk, ethProvider);
   const lasnaWallet = new ethers.Wallet(pk, lasnaProvider);
-  const safeHarbor = process.env.SAFE_HARBOR_ADDRESS || ethers.Wallet.createRandom().address;
 
   let baseBal = await baseProvider.getBalance(baseWallet.address);
   const ethBal = await ethProvider.getBalance(ethWallet.address).catch(() => {
@@ -264,7 +275,7 @@ async function main() {
   const scenarios = [];
   console.log('\n[5/5] Executing Live 3-Hop Scenarios on Base Sepolia <-> Reactive Lasna Omni...');
 
-  // Scenario 0: Benign allowlisted upgrade -> verify Lasna processed it AND ignored it (0 false positive!)
+  // Scenario 0: Verify Lasna processed and ignored the allowlisted upgrade.
   const benignTx = await vault.upgradeTo(allowlistedV2);
   await benignTx.wait();
   const benignReactive = await waitForReactiveLog(
@@ -275,15 +286,16 @@ async function main() {
   );
   await sleep(3000);
   const stillUnfrozen = !(await vault.frozen());
+  if (!stillUnfrozen) throw new Error('Allowlisted upgrade unexpectedly froze the vault');
   scenarios.push({
     id: 'benign-allowlisted-upgrade',
-    label: 'Allowlisted Upgrade (Zero False-Positive Filter)',
+    label: 'Allowlisted Upgrade',
     originTxHash: benignTx.hash,
-    reactiveTxHash: benignReactive?.reactiveTxHash || null,
+    reactiveTxHash: benignReactive.reactiveTxHash,
     callbackExpected: false,
     vaultRemainedActive: stillUnfrozen,
   });
-  console.log(`Scenario 0 (Allowlisted): origin=${benignTx.hash} | reactive=${benignReactive?.reactiveTxHash} | vaultActive=${stillUnfrozen}`);
+  console.log(`Scenario 0 (Allowlisted): origin=${benignTx.hash} | reactive=${benignReactive.reactiveTxHash} | vaultActive=${stillUnfrozen}`);
 
   // Scenario 1: Malicious EIP-1967 Proxy Upgrade -> Lasna Threat Score 100 -> Base Sepolia Callback Freeze & Evacuate!
   const attack1Tx = await vault.upgradeTo(rogueImpl);
@@ -294,17 +306,20 @@ async function main() {
     waitForReactiveLog(reactive, 'ThreatClassified', () => reactive.callbacksRequested(), 60_000),
     waitForShieldIncident(shield, 1, t1Included, 90_000),
   ]);
+  if (r1Log.incidentId !== cb1.onChainRecord.incidentId) throw new Error('Scenario 1 incident ID mismatch');
   scenarios.push({
     id: 'malicious-proxy-upgrade',
     label: 'Malicious EIP-1967 Proxy Upgrade -> Auto-Freeze & Evacuate',
     originTxHash: attack1Tx.hash,
     originBlockNumber: attack1Rec.blockNumber,
-    reactiveTxHash: r1Log?.reactiveTxHash || null,
+    reactiveTxHash: r1Log.reactiveTxHash,
     callbackTxHash: cb1.callbackTxHash,
+    callbackBlockNumber: cb1.callbackBlockNumber,
+    baseSepoliaBlockDelta: cb1.callbackBlockNumber - attack1Rec.blockNumber,
     wallClockLatencyMs: cb1.wallClockLatencyMs,
     ...cb1.onChainRecord,
   });
-  console.log(`Scenario 1 COMPLETE in ${cb1.wallClockLatencyMs}ms! reactive=${r1Log?.reactiveTxHash} | cb=${cb1.callbackTxHash}`);
+  console.log(`Scenario 1 COMPLETE in ${cb1.wallClockLatencyMs}ms! reactive=${r1Log.reactiveTxHash} | cb=${cb1.callbackTxHash}`);
 
   // Re-arm + top up for Scenario 2
   await (await vault.resetAfterGovernanceReview()).wait();
@@ -319,17 +334,20 @@ async function main() {
     waitForReactiveLog(reactive, 'ThreatClassified', async () => Number(await reactive.callbacksRequested()) >= 2 ? 1 : 0, 60_000),
     waitForShieldIncident(shield, 2, t2Included, 90_000),
   ]);
+  if (r2Log.incidentId !== cb2.onChainRecord.incidentId) throw new Error('Scenario 2 incident ID mismatch');
   scenarios.push({
     id: 'rogue-admin-takeover',
     label: 'Unauthorized EIP-1967 ProxyAdmin Change -> Auto-Freeze & Evacuate',
     originTxHash: attack2Tx.hash,
     originBlockNumber: attack2Rec.blockNumber,
-    reactiveTxHash: r2Log?.reactiveTxHash || null,
+    reactiveTxHash: r2Log.reactiveTxHash,
     callbackTxHash: cb2.callbackTxHash,
+    callbackBlockNumber: cb2.callbackBlockNumber,
+    baseSepoliaBlockDelta: cb2.callbackBlockNumber - attack2Rec.blockNumber,
     wallClockLatencyMs: cb2.wallClockLatencyMs,
     ...cb2.onChainRecord,
   });
-  console.log(`Scenario 2 COMPLETE in ${cb2.wallClockLatencyMs}ms! reactive=${r2Log?.reactiveTxHash} | cb=${cb2.callbackTxHash}`);
+  console.log(`Scenario 2 COMPLETE in ${cb2.wallClockLatencyMs}ms! reactive=${r2Log.reactiveTxHash} | cb=${cb2.callbackTxHash}`);
 
   // Re-arm + top up for Scenario 3
   await (await vault.resetAfterGovernanceReview()).wait();
@@ -344,17 +362,20 @@ async function main() {
     waitForReactiveLog(reactive, 'ThreatClassified', async () => Number(await reactive.callbacksRequested()) >= 3 ? 1 : 0, 60_000),
     waitForShieldIncident(shield, 3, t3Included, 90_000),
   ]);
+  if (r3Log.incidentId !== cb3.onChainRecord.incidentId) throw new Error('Scenario 3 incident ID mismatch');
   scenarios.push({
     id: 'rapid-liquidity-drain',
     label: 'Rapid 45% TVL Liquidity Drain -> Auto-Freeze & Evacuate',
     originTxHash: attack3Tx.hash,
     originBlockNumber: attack3Rec.blockNumber,
-    reactiveTxHash: r3Log?.reactiveTxHash || null,
+    reactiveTxHash: r3Log.reactiveTxHash,
     callbackTxHash: cb3.callbackTxHash,
+    callbackBlockNumber: cb3.callbackBlockNumber,
+    baseSepoliaBlockDelta: cb3.callbackBlockNumber - attack3Rec.blockNumber,
     wallClockLatencyMs: cb3.wallClockLatencyMs,
     ...cb3.onChainRecord,
   });
-  console.log(`Scenario 3 COMPLETE in ${cb3.wallClockLatencyMs}ms! reactive=${r3Log?.reactiveTxHash} | cb=${cb3.callbackTxHash}`);
+  console.log(`Scenario 3 COMPLETE in ${cb3.wallClockLatencyMs}ms! reactive=${r3Log.reactiveTxHash} | cb=${cb3.callbackTxHash}`);
 
   const proof = {
     deployedAt: new Date().toISOString(),

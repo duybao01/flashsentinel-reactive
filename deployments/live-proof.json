@@ -22,7 +22,7 @@
   "scenarios": [
     {
       "id": "benign-allowlisted-upgrade",
-      "label": "Allowlisted Upgrade (Zero False-Positive Filter)",
+      "label": "Allowlisted Upgrade",
       "originTxHash": "0xfddaff6683d1484117206d103d11508cfd847e7537a384c7bb90f61826137bcf",
       "reactiveTxHash": "0xdc1c9c7fe4af46c1ea611bdd6bacb34bd47747b382148eab70382a0842e69a5b",
       "callbackExpected": false,

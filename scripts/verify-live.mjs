@@ -16,6 +16,8 @@ const ETH_RPCS = [
 ];
 const LASNA_RPCS = ['https://lasna-rpc.rnk.dev/'];
 const OMNI_SYSTEM = proof.network.systemContract.toLowerCase();
+// Matches AbstractReactive's wildcard for unfiltered indexed topics.
+const REACTIVE_IGNORE = 0xa65f96fc951c35ead38878e0f0b7a3c744a6f5ccc1476b313353ce31712313adn;
 
 const EVENT_IFACE = new ethers.Interface([
   'event CooldownUpdated(uint64 oldCooldownSeconds, uint64 newCooldownSeconds)',
@@ -25,6 +27,7 @@ const EVENT_IFACE = new ethers.Interface([
   'event VaultEnrolled(address indexed vault, address indexed safeHarbor, address allowlistedImpl, uint16 maxDrainBps, uint64 enrolledAt)',
   'event BenignUpgradeIgnored(address indexed vault, address indexed allowlistedImpl, uint64 reactiveTimestamp)',
   'event PolicySyncedAndSubscribed(address indexed vault, address allowlistedImpl, uint16 maxDrainBps, uint64 reactiveTimestamp)',
+  'event Subscribe(address indexed subscriber, uint256 indexed chainId, address indexed vault, uint256 topic0, uint256 topic1, uint256 topic2, uint256 topic3)',
   'event ThreatClassified(bytes32 indexed incidentId, address indexed vault, uint8 threatType, uint8 threatScore, bool callbackRequested, uint64 reactiveTimestamp)',
   'event EmergencyFrozenAndEvacuated(bytes32 indexed incidentId, address indexed safeHarbor, uint256 evacuatedWei, uint64 timestamp)',
   'event ShieldExecuted(bytes32 indexed incidentId, address indexed vault, uint8 indexed threatType, uint8 threatScore, address safeHarbor, uint256 evacuatedWei, uint64 originTimestamp, uint64 reactiveTimestamp, uint64 callbackTimestamp, uint64 endToEndSeconds, bytes32 evidenceHash)',
@@ -58,21 +61,28 @@ async function rpc(urls, method, params = []) {
 }
 
 const blockCache = new Map();
-async function getBlockTimestamp(chainKey, rpcs, blockNumberHex) {
-  const key = `${chainKey}:${blockNumberHex}`;
+async function getBlockTimestamp(chainKey, rpcs, receipt) {
+  const key = `${chainKey}:${receipt.blockHash}`;
   if (!blockCache.has(key)) {
     blockCache.set(
       key,
-      rpc(rpcs, 'eth_getBlockByNumber', [blockNumberHex, false]).then((blk) => parseInt(blk.timestamp, 16))
+      rpc(rpcs, 'eth_getBlockByNumber', [receipt.blockNumber, false]).then((block) => {
+        assert.equal(block.hash, receipt.blockHash, `Receipt block hash mismatch on ${chainKey}`);
+        assert.equal(block.number, receipt.blockNumber, `Receipt block number mismatch on ${chainKey}`);
+        assert.match(block.timestamp, /^0x[0-9a-f]+$/i, `Invalid block timestamp on ${chainKey}`);
+        return Number(BigInt(block.timestamp));
+      })
     );
   }
   return blockCache.get(key);
 }
 
 async function fetchTxProof(chainKey, rpcs, hash) {
+  assert.match(hash, /^0x[0-9a-f]{64}$/i, `Invalid transaction hash on ${chainKey}`);
   const receipt = await rpc(rpcs, 'eth_getTransactionReceipt', [hash]);
+  assert.equal(receipt.transactionHash?.toLowerCase(), hash.toLowerCase(), `Wrong receipt on ${chainKey}: ${hash}`);
   assert.equal(receipt.status, '0x1', `TX failed on ${chainKey}: ${hash}`);
-  const timestamp = await getBlockTimestamp(chainKey, rpcs, receipt.blockNumber);
+  const timestamp = await getBlockTimestamp(chainKey, rpcs, receipt);
   return {
     hash,
     receipt,
@@ -303,8 +313,24 @@ for (const { scenario: s, origin, reactive, callback } of scenarioTxs) {
   const synced = findEvent(dynSub.receipt, 'PolicySyncedAndSubscribed', dc.LasnaDynamicReactive);
   assert.ok(synced, 'Missing PolicySyncedAndSubscribed on Lasna');
   assert.ok(sameAddr(synced.args.vault, dc.EthSepoliaVault2), 'Subscribed vault != Vault #2');
+  assert.ok(sameAddr(synced.args.allowlistedImpl, enrolled.args.allowlistedImpl), 'Synced allowlist mismatch');
+  assert.equal(synced.args.maxDrainBps, enrolled.args.maxDrainBps, 'Synced drain policy mismatch');
   const sysSubs = countEmitterLogs(dynSub.receipt, OMNI_SYSTEM);
   assert.equal(sysSubs, 3, `Expected 3 SYSTEM.subscribe() logs inside react(), got ${sysSubs}`);
+  const subscribedTopics = new Set();
+  for (const log of dynSub.receipt.logs.filter((entry) => sameAddr(entry.address, OMNI_SYSTEM))) {
+    const subscription = EVENT_IFACE.parseLog(log);
+    assert.equal(subscription?.name, 'Subscribe', 'Unexpected SYSTEM event in enrollment receipt');
+    const { subscriber, chainId, vault, topic0, topic1, topic2, topic3 } = subscription.args;
+    assert.ok(sameAddr(subscriber, dc.LasnaDynamicReactive), 'SYSTEM subscriber mismatch');
+    assert.equal(chainId, BigInt(proof.dynamicSubscribeProof.chainId), 'SYSTEM subscription chain mismatch');
+    assert.ok(sameAddr(vault, dc.EthSepoliaVault2), 'SYSTEM subscription vault mismatch');
+    assert.deepEqual([topic1, topic2, topic3], [REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE]);
+    subscribedTopics.add(topic0);
+  }
+  assert.deepEqual(subscribedTopics, new Set(
+    ['Upgraded', 'AdminChanged', 'LargeDrainDetected'].map((name) => BigInt(EVENT_IFACE.getEvent(name).topicHash))
+  ), 'SYSTEM subscription topics mismatch');
 
   const up = findEvent(attack.receipt, 'Upgraded', dc.EthSepoliaVault2);
   assert.ok(up, 'Missing Upgraded attack log on Vault #2');
@@ -349,5 +375,5 @@ assert.equal(checkedReceipts, 19, 'Expected 19 scenario receipts');
 assert.equal(cooldownChecks.length, 3, 'Expected 3 shield cooldowns');
 const elapsedMs = Date.now() - t0;
 console.log(
-  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} contracts + ${checkedReceipts}/${checkedReceipts} receipts + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
+  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} contracts + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
 );
