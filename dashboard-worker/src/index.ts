@@ -8,7 +8,7 @@ const BASE_SEPOLIA_RPCS = [
 const BASE_MAINNET_RPCS = [
   'https://base-rpc.publicnode.com',
   'https://mainnet.base.org',
-  'https://base.drpc.org',
+  'https://base.gateway.tenderly.co',
 ];
 const ETH_SEPOLIA_RPCS = [
   'https://sepolia.gateway.tenderly.co',
@@ -361,48 +361,68 @@ const BASE_MAINNET_DEFI_TARGETS = [
   { name: 'Morpho Blue', category: 'Immutable Credit', address: '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb' },
 ];
 
-async function scanBaseMainnetRadar() {
-  const protocols = await Promise.all(BASE_MAINNET_DEFI_TARGETS.map(async (target) => {
-    try {
-      const [code, impl1967, admin1967, implOz, adminOz] = await rpcBatch(BASE_MAINNET_RPCS, [
-        { method: 'eth_getCode', params: [target.address, 'latest'] },
-        ...[EIP1967_IMPL_SLOT, EIP1967_ADMIN_SLOT, OZ_LEGACY_IMPL_SLOT, OZ_LEGACY_ADMIN_SLOT]
-          .map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
-      ]);
-      if (!/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
-          ![impl1967, admin1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
-        throw new Error('Missing contract bytecode or proxy storage');
-      }
+function parseRadarTarget(
+  target: (typeof BASE_MAINNET_DEFI_TARGETS)[number],
+  [code, impl1967, admin1967, implOz, adminOz]: any[]
+) {
+  if (!/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
+      ![impl1967, admin1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
+    throw new Error('Missing contract bytecode or proxy storage');
+  }
+  const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
+  const upgradeable = Boolean(implementation);
+  return {
+    ...target,
+    bytecodeBytes: (code.length - 2) / 2,
+    upgradeable,
+    proxyStandard: slotToAddress(impl1967) ? 'EIP-1967 Proxy' : implementation ? 'OZ Legacy Proxy' : 'No known proxy slots',
+    implementation,
+    proxyAdmin: slotToAddress(admin1967) || slotToAddress(adminOz),
+    takeoverRiskScore: upgradeable ? 72 : 18,
+    recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
+  };
+}
 
-      const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
-      const upgradeable = Boolean(implementation);
-      return {
-        ...target,
-        bytecodeBytes: (code.length - 2) / 2,
-        upgradeable,
-        proxyStandard: slotToAddress(impl1967) ? 'EIP-1967 Proxy' : implementation ? 'OZ Legacy Proxy' : 'No known proxy slots',
-        implementation,
-        proxyAdmin: slotToAddress(admin1967) || slotToAddress(adminOz),
-        takeoverRiskScore: upgradeable ? 72 : 18,
-        recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
-      };
-    } catch (error) {
-      return {
-        ...target,
-        bytecodeBytes: null,
-        upgradeable: null,
-        proxyStandard: 'Unverified',
-        implementation: null,
-        proxyAdmin: null,
-        takeoverRiskScore: null,
-        recommendedShield: null,
-        rpcError: error instanceof Error ? error.message : String(error),
-      };
+async function scanBaseMainnetRadar() {
+  const slots = [EIP1967_IMPL_SLOT, EIP1967_ADMIN_SLOT, OZ_LEGACY_IMPL_SLOT, OZ_LEGACY_ADMIN_SLOT];
+  const allCalls = BASE_MAINNET_DEFI_TARGETS.flatMap((target) => [
+    { method: 'eth_getCode', params: [target.address, 'latest'] },
+    ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
+  ]);
+
+  let protocols: any[] | null = null;
+  let rpcBatchSize = allCalls.length;
+  try {
+    const res = await rpcBatch(['https://base-rpc.publicnode.com'], allCalls);
+    protocols = BASE_MAINNET_DEFI_TARGETS.map((target, i) => parseRadarTarget(target, res.slice(i * 5, i * 5 + 5)));
+  } catch {
+    rpcBatchSize = 5;
+    protocols = [];
+    for (const target of BASE_MAINNET_DEFI_TARGETS) {
+      try {
+        const res = await rpcBatch(BASE_MAINNET_RPCS, [
+          { method: 'eth_getCode', params: [target.address, 'latest'] },
+          ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
+        ]);
+        protocols.push(parseRadarTarget(target, res));
+      } catch (error) {
+        protocols.push({
+          ...target,
+          bytecodeBytes: null,
+          upgradeable: null,
+          proxyStandard: 'Unverified',
+          implementation: null,
+          proxyAdmin: null,
+          takeoverRiskScore: null,
+          recommendedShield: null,
+          rpcError: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-  }));
+  }
   return {
     network: 'Base Mainnet (8453)',
-    rpcBatchSize: 5,
+    rpcBatchSize,
     upgradeableCount: protocols.filter((p) => p.upgradeable).length,
     checkedAt: new Date().toISOString(),
     protocols,
