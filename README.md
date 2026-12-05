@@ -72,6 +72,8 @@ Base Flashblocks provide preconfirmations about every 200 ms. The simulator uses
 
 The keeper row is a scenario assumption. The receipt table below gives the measured demo results.
 
+![FlashSentinel Live Base Mainnet Top-8 DeFi Proxy Risk Matrix & Multi-Chain Scanner](docs/flashsentinel-radar.png)
+
 ## Security Invariants & Honest Threat Model
 
 - **Checks–effects–interactions (CEI).** The Shield validates the callback, policy, replay ID, and cooldown, then records the incident ID and mitigation timestamp before calling the vault. The vault marks itself frozen before sending ETH. A failed transfer reverts the mitigation.
