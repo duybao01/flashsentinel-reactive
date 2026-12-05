@@ -986,7 +986,7 @@ function renderHtml({ status: telemetry, dynamicVaultIncidents }: Awaited<Return
       <div class="stat-mini"><div class="k">Lasna evaluatedLogs</div><div class="val">${s.reactiveEvaluatedLogs ?? '—'}</div><div class="sub">FlashSentinelReactive</div></div>
       <div class="stat-mini"><div class="k">Omni Callbacks Fired</div><div class="val">${s.reactiveCallbacksRequested ?? '—'}</div><div class="sub">requestCallbackV_1_0</div></div>
       <div class="stat-mini"><div class="k">Allowlisted Upgrades Ignored</div><div class="val">${s.reactiveBenignIgnored ?? '—'}</div><div class="sub">Allowlist filter</div></div>
-      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base (${baseMitigated ?? '—'}) + Eth cross-chain (${ethereumMitigated ?? '—'}) + Eth dynamic (${dynamicVaultIncidents ?? '—'})</div></div>
+      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base ${baseMitigated ?? '—'} · L1 ${ethereumMitigated ?? '—'} · Dyn ${dynamicVaultIncidents ?? '—'}</div></div>
       <div class="stat-mini"><div class="k">Vault Circuit-Breaker</div><div class="val" style="color:${s.vaultCurrentlyFrozen ? '#ff4d6d' : '#00f5d4'}">${s.vaultCurrentlyFrozen === null ? '—' : s.vaultCurrentlyFrozen ? 'FROZEN' : 'ACTIVE'}</div><div class="sub">L2 &amp; L1 Protected</div></div>
       <div class="stat-mini"><div class="k">L1 SafeHarbor Balance</div><div class="val">${telemetry.ethSepolia.l1SafeHarborBalanceWei ? (Number(telemetry.ethSepolia.l1SafeHarborBalanceWei) / 1e18).toFixed(4) + ' ETH' : '—'}</div><div class="sub">Ethereum Sepolia</div></div>
     </div>
