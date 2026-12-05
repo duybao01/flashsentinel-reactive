@@ -14,7 +14,7 @@ Open the Base Sepolia origin receipt, Reactive Lasna Omni receipt, and Ethereum 
 
 ## 1:45–2:20 · Verify and Export
 
-Click **Verify All 19 TX Receipts Live On-Chain**. Show the **19/19 CONFIRMED · 3 networks** summary and expand the raw receipts. In the Base Mainnet radar, click **Generate Policy** for USDC. Point out the read-only mainnet preview and testnet-only enrollment. Show CI output for **10/10 Foundry** and **3/3 Node** tests.
+Click **Verify All 19 TX Receipts Live On-Chain**. Show the **19/19 CONFIRMED · 3 networks** summary and expand the raw receipts. In the Base Mainnet radar, click **Generate Policy** for USDC. Point out the read-only mainnet preview and testnet-only enrollment. Show CI output for **17/17 Foundry** and **13/13 Node** tests.
 
 ## 2:20–2:30 · Close
 
