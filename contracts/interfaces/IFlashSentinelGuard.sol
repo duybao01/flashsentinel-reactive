@@ -13,6 +13,7 @@ interface IFlashSentinelGuard {
     );
 
     function sentinelShield() external view returns (address);
+    function sentinelSafeHarbor() external view returns (address);
     function frozen() external view returns (bool);
     function lastThreatEventTimestamp() external view returns (uint64);
     function emergencyFreezeAndEvacuate(
@@ -28,12 +29,12 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
     address public override sentinelShield;
     bool public override frozen;
     uint64 public override lastThreatEventTimestamp;
-    address private immutable _sentinelSafeHarbor;
+    address public immutable override sentinelSafeHarbor;
 
     constructor(address shield_, address safeHarbor_) {
         require(safeHarbor_ != address(0) && safeHarbor_ != address(this), "INVALID_SAFE_HARBOR");
         _setSentinelShield(shield_);
-        _sentinelSafeHarbor = safeHarbor_;
+        sentinelSafeHarbor = safeHarbor_;
     }
 
     modifier onlySentinelShield() {
@@ -59,7 +60,7 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
         address payable safeHarbor,
         bytes32 incidentId
     ) external virtual override onlySentinelShield whenSentinelActive returns (uint256 evacuatedWei) {
-        require(safeHarbor == _sentinelSafeHarbor, "UNEXPECTED_SAFE_HARBOR");
+        require(safeHarbor == sentinelSafeHarbor, "UNEXPECTED_SAFE_HARBOR");
 
         frozen = true;
         lastThreatEventTimestamp = uint64(block.timestamp);
@@ -68,8 +69,12 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
             (bool sent, ) = safeHarbor.call{value: evacuatedWei}("");
             require(sent, "EVACUATION_FAILED");
         }
+        _afterEmergencyFreeze(safeHarbor, incidentId);
         emit EmergencyFrozenAndEvacuated(incidentId, safeHarbor, evacuatedWei, lastThreatEventTimestamp);
     }
+
+    /// @dev Called after freezing and sweeping native ETH. A revert rolls back the evacuation.
+    function _afterEmergencyFreeze(address payable safeHarbor, bytes32 incidentId) internal virtual {}
 
     function _setSentinelShield(address shield_) internal {
         require(shield_ != address(0), "ZERO_SHIELD");

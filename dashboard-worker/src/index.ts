@@ -1,3 +1,5 @@
+import { encodeEnrollVaultCalldata, isStorageWord, parseRadarTarget, rpcBatch, slotToAddress } from './logic.mts';
+
 export interface Env {
   BASE_MAINNET_RPC?: string;
 }
@@ -45,7 +47,6 @@ const SEL_BENIGN_IGNORED = '0x63f62f14';
 const SEL_INCIDENT_COUNT = '0x95962692';
 const SEL_ENROLLED_COUNT = '0x2ac16cad';
 const SEL_VAULT_FROZEN = '0x054f7d9c';
-const SEL_ENROLL_VAULT = '0x29175a40';
 const SEL_GET_INCIDENT = '0x9578615e';
 
 // Auto-updated by `scripts/sync-dashboard-proof.mjs`
@@ -218,72 +219,14 @@ async function rpcCall(urlOrList: string | string[], method: string, params: unk
   throw lastErr || new Error('All RPC endpoints failed');
 }
 
-async function rpcBatch(
-  urlOrList: string | string[],
-  calls: Array<{ method: string; params: unknown[] }>,
-  timeoutMs = 7000,
-): Promise<any[]> {
-  if (calls.length === 0) return [];
-  const urls = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
-  const payload = calls.map((c, i) => ({ jsonrpc: '2.0', id: i + 1, method: c.method, params: c.params }));
-  let lastErr: any = null;
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) {
-        await res.body?.cancel();
-        throw new Error(`RPC batch HTTP ${res.status}`);
-      }
-      const arr: any = await res.json();
-      if (!Array.isArray(arr)) throw new Error('Invalid batch response');
-      const results = new Map(arr.map((item) => [item.id, item]));
-      if (results.size !== payload.length || payload.some(({ id }) => !results.has(id))) {
-        throw new Error('Incomplete batch response');
-      }
-      return payload.map(({ id }) => {
-        const item = results.get(id);
-        if (item.error) throw new Error(item.error.message || 'RPC batch item failed');
-        return item.result ?? null;
-      });
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr || new Error('All RPC batch endpoints failed');
-}
-
-function slotToAddress(hex: string | null): string | null {
-  if (!hex || typeof hex !== 'string' || !hex.startsWith('0x')) return null;
-  const clean = hex.slice(2).padStart(64, '0');
-  const addr = '0x' + clean.slice(24);
-  return /^0x0{40}$/i.test(addr) ? null : addr;
-}
-
-function hexToDec(hex: string | null): number | null {
+function hexToDec(hex: unknown): number | null {
   if (!hex || typeof hex !== 'string' || !hex.startsWith('0x')) return null;
   try { return Number(BigInt(hex)); } catch { return null; }
 }
 
-function hexToWeiString(hex: string | null): string | null {
+function hexToWeiString(hex: unknown): string | null {
   if (!hex || typeof hex !== 'string' || !hex.startsWith('0x')) return null;
   try { return BigInt(hex).toString(); } catch { return null; }
-}
-
-function pad32Address(addr: string): string {
-  return addr.toLowerCase().replace(/^0x/, '').padStart(64, '0');
-}
-
-function pad32Uint(n: number): string {
-  return Math.max(0, Math.floor(n)).toString(16).padStart(64, '0');
-}
-
-function encodeEnrollVaultCalldata(vault: string, safeHarbor: string, allowlistedImpl: string, maxDrainBps: number): string {
-  return SEL_ENROLL_VAULT + pad32Address(vault) + pad32Address(safeHarbor) + pad32Address(allowlistedImpl) + pad32Uint(maxDrainBps);
 }
 
 function chainRpc(chain: string): { rpc: string | string[]; chainId: number; label: string; blockTimeMs: number } {
@@ -332,8 +275,8 @@ async function inspectProxy(chain: string, address: string) {
     { method: 'eth_getStorageAt', params: [address, OZ_LEGACY_ADMIN_SLOT, 'latest'] },
   ]);
 
-  if (!/^0x(?:[0-9a-f]{2})*$/i.test(code) ||
-      ![impl1967, admin1967, beacon1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
+  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(code) ||
+      ![impl1967, admin1967, beacon1967, implOz, adminOz].every(isStorageWord)) {
     throw new Error('Incomplete RPC response for proxy inspection');
   }
 
@@ -405,30 +348,6 @@ const BASE_MAINNET_DEFI_TARGETS = [
   { name: 'Moonwell Comptroller', category: 'Lending', address: '0xfBb21d0380beE3312B33c4353c8936a0F13EF26C' },
   { name: 'Morpho Blue', category: 'Immutable Credit', address: '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb' },
 ];
-
-function parseRadarTarget(
-  target: (typeof BASE_MAINNET_DEFI_TARGETS)[number],
-  [code, impl1967, admin1967, implOz, adminOz]: any[]
-) {
-  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
-      ![impl1967, admin1967, implOz, adminOz].every(
-        (slot) => typeof slot === 'string' && /^0x[0-9a-f]{64}$/i.test(slot),
-      )) {
-    throw new Error('Missing contract bytecode or proxy storage');
-  }
-  const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
-  const upgradeable = Boolean(implementation);
-  return {
-    ...target,
-    bytecodeBytes: (code.length - 2) / 2,
-    upgradeable,
-    proxyStandard: slotToAddress(impl1967) ? 'EIP-1967 Proxy' : implementation ? 'OZ Legacy Proxy' : 'No known proxy slots',
-    implementation,
-    proxyAdmin: slotToAddress(admin1967) || slotToAddress(adminOz),
-    takeoverRiskScore: upgradeable ? 72 : 18,
-    recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
-  };
-}
 
 async function scanBaseMainnetRadar(configuredRpc?: string) {
   const slots = [EIP1967_IMPL_SLOT, EIP1967_ADMIN_SLOT, OZ_LEGACY_IMPL_SLOT, OZ_LEGACY_ADMIN_SLOT];
@@ -522,6 +441,8 @@ async function getNetworkTelemetry() {
   const [baseBlockHex, shieldIncHex, enrolledHex, frozenHex, safeBalHex, shieldBalHex] = baseBatch;
   const [lasnaBlockHex, evalLogsHex, cbReqHex, benignHex, reactiveBalHex] = lasnaBatch;
   const [ethBlockHex, ethShieldIncHex, ethVaultFrozenHex, ethSafeBalHex] = ethBatch;
+  const baseFrozen = hexToWeiString(frozenHex);
+  const ethFrozen = hexToWeiString(ethVaultFrozenHex);
 
   return {
     version: '6.0.0-omni-apex',
@@ -546,7 +467,7 @@ async function getNetworkTelemetry() {
       latestBlock: hexToDec(ethBlockHex),
       status: ethBlockHex ? 'ONLINE' : 'DEGRADED',
       crossChainIncidents: hexToDec(ethShieldIncHex),
-      l1TreasuryFrozen: ethVaultFrozenHex ? BigInt(ethVaultFrozenHex) !== 0n : null,
+      l1TreasuryFrozen: ethFrozen === null ? null : ethFrozen !== '0',
       l1SafeHarborRescuedWei: hexToWeiString(ethSafeBalHex),
     },
     liveOnChainState: {
@@ -556,7 +477,7 @@ async function getNetworkTelemetry() {
       reactiveBalanceWei: hexToWeiString(reactiveBalHex),
       shieldIncidentsMitigated: hexToDec(shieldIncHex),
       registryEnrolledVaults: hexToDec(enrolledHex),
-      vaultCurrentlyFrozen: frozenHex ? BigInt(frozenHex) !== 0n : null,
+      vaultCurrentlyFrozen: baseFrozen === null ? null : baseFrozen !== '0',
       safeHarborRescuedWei: hexToWeiString(safeBalHex),
       shieldGasReserveWei: hexToWeiString(shieldBalHex),
       verifiedViaLiveRpc: Boolean(evalLogsHex && shieldIncHex && ethShieldIncHex),
@@ -582,7 +503,7 @@ async function readOnChainIncidents() {
     2: 'ProxyAdmin Takeover',
     3: 'Rapid Liquidity Drain',
   };
-  const decodeList = (arr: any[], network: string) =>
+  const decodeList = (arr: unknown[], network: string) =>
     arr.map((h, idx) => {
       if (typeof h !== 'string' || h.length < 2 + 11 * 64 || !/^0x[0-9a-f]+$/i.test(h)) {
         throw new Error(network + ' incident ' + idx + ' unavailable');
@@ -710,16 +631,18 @@ async function verifyAllLiveProofs() {
 
   const verified = mapping.map((m) => {
     const rec = m.chain === 'base' ? baseReceipts[m.idx] : m.chain === 'lasna' ? lasnaReceipts[m.idx] : ethReceipts[m.idx];
+    const receipt = typeof rec === 'object' && rec !== null ? rec : {};
+    const status = 'status' in receipt && typeof receipt.status === 'string' ? receipt.status : 'MISSING';
     return {
       scenarioId: m.scenarioId,
       hop: m.hop,
       network: m.chain === 'base' ? 'Base Sepolia (84532)' : m.chain === 'lasna' ? 'Reactive Lasna Omni (5318007)' : 'Ethereum Sepolia (11155111)',
       txHash: m.hash,
-      confirmed: Boolean(rec && rec.status === '0x1'),
-      status: rec?.status ?? 'MISSING',
-      blockNumber: rec?.blockNumber ? parseInt(rec.blockNumber, 16) : null,
-      gasUsed: rec?.gasUsed ? parseInt(rec.gasUsed, 16) : null,
-      logsCount: Array.isArray(rec?.logs) ? rec.logs.length : 0,
+      confirmed: status === '0x1',
+      status,
+      blockNumber: hexToDec('blockNumber' in receipt ? receipt.blockNumber : null),
+      gasUsed: hexToDec('gasUsed' in receipt ? receipt.gasUsed : null),
+      logsCount: 'logs' in receipt && Array.isArray(receipt.logs) ? receipt.logs.length : 0,
     };
   });
 

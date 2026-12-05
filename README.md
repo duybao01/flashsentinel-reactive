@@ -77,7 +77,7 @@ The keeper row is a scenario assumption. The receipt table below gives the measu
 ## Security Invariants & Honest Threat Model
 
 - **Checks–effects–interactions (CEI).** The Shield validates the callback, policy, replay ID, and cooldown, then records the incident ID and mitigation timestamp before calling the vault. The vault marks itself frozen before sending ETH. A failed transfer reverts the mitigation.
-- **Gas isolation.** The vault sends ETH directly to SafeHarbor. The [Foundry fuzz test](test/FlashSentinel.t.sol#L344) varies the deposited amount and checks that SafeHarbor receives that amount and the Shield’s callback gas reserve stays unchanged.
+- **Gas isolation.** The vault sends ETH directly to SafeHarbor. The [Foundry fuzz test](test/FlashSentinel.t.sol#L528) varies the deposited amount and checks that SafeHarbor receives that amount and the Shield’s callback gas reserve stays unchanged.
 - **Replay and cooldown.** The incident ID includes the source chain, vault, transaction hash, log index, and event topic. The Shield rejects processed IDs and enforces a per-vault `block.timestamp` cooldown in seconds.
 - **Testnet enrollment.** The first caller to `Registry.enrollVault()` becomes the policy owner and can choose the SafeHarbor. The registry checks policy ownership on later changes. Mainnet deployment would require verified vault `Ownable` authority or EIP-712 consent from an authorized vault owner, binding the policy fields, vault, chain, registry, nonce, and deadline. The console exposes mainnet inspection as read-only.
 - **Coverage and trust.** Mitigation requires a subscribed event, a reachable and funded callback path, and a vault that honors its configured Shield. A drain completed before the callback can exhaust the vault. The Base Mainnet radar reads proxy storage and reports heuristic risk.
@@ -89,7 +89,7 @@ The keeper row is a scenario assumption. The receipt table below gives the measu
 | **1. Execution (`Does it run?`)** | **11/11 live deployed contracts** (**8/8 Base Sepolia + Ethereum Sepolia contracts Sourcify `exact_match` Verified ✓**) + **19/19 confirmed live on-chain TX receipts** across **3 real blockchains** (**Base Sepolia `84532`**, **Reactive Lasna Omni `5318007`**, and **Ethereum Sepolia `11155111`**). Independently verify in 1 command via `npm run verify:live` or 1 click at `/api/verify-proofs`. |
 | **2. Integration (`Is Reactivity core?`)** | After `DynamicReactive` was deployed, Ethereum Sepolia Vault #2 was enrolled and Lasna emitted `PolicySyncedAndSubscribed` (`0x650c41...acdc`) with zero Lasna admin transactions. A separate Base L2 → Ethereum L1 evacuation recorded 9.36s wall-clock time to callback. |
 | **3. Usefulness (`Real DeFi problem?`)** | Demo mitigations cover unallowlisted EIP-1967 upgrades, unauthorized admin changes, and rapid-drain signals. The console includes a Base Mainnet proxy radar and a loss simulator. |
-| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain Omni VM + **`forge test -vvv --gas-report` 10/10 Foundry tests including Gas/Fund Isolation Fuzz Invariant + 256 fuzz runs** in GitHub Actions CI), strictly `block.timestamp` timers, and interactive 3-hop animated packet trace console with 1-click Judge Proof JSON export. |
+| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` for the Node dual-chain Omni VM and Worker logic, plus **`forge test -vvv --gas-report` for 17 Foundry tests with 256 runs per fuzz test** in GitHub Actions CI), strictly `block.timestamp` timers, and interactive 3-hop animated packet trace console with 1-click Judge Proof JSON export. |
 
 ---
 
@@ -148,7 +148,7 @@ Full machine-readable deployment proof: [`deployments/live-proof.json`](deployme
 
 ```bash
 npm install
-npm test                  # Compiles Solidity 0.8.29 + runs Node dual-chain Omni EVM test suite
-forge test -vvv --gas-report  # Runs 10/10 Foundry Solidity tests (Cross-Chain + Gas Isolation Fuzz)
+npm test                  # Compiles Solidity 0.8.29 and runs the Node EVM and Worker logic tests
+forge test -vvv --gas-report  # Runs 17 Foundry tests, including the SDK evacuation and fuzz tests
 npm run verify:live       # Verifies 11/11 deployed contracts + 19/19 live 3-hop receipts across 3 chains!
 ```

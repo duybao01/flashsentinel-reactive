@@ -11,11 +11,20 @@ import { FlashSentinelShield } from "../contracts/FlashSentinelShield.sol";
 import { FlashSentinelProtected } from "../contracts/interfaces/IFlashSentinelGuard.sol";
 
 interface Vm {
+    struct Log {
+        bytes32[] topics;
+        bytes data;
+        address emitter;
+    }
+
     function etch(address target, bytes calldata code) external;
     function warp(uint256 newTimestamp) external;
     function prank(address msgSender) external;
     function deal(address who, uint256 newBalance) external;
     function expectRevert(bytes calldata revertData) external;
+    function expectCall(address callee, bytes calldata data) external;
+    function recordLogs() external;
+    function getRecordedLogs() external returns (Log[] memory);
 }
 
 contract ProtectedVaultFixture is FlashSentinelProtected {
@@ -24,6 +33,43 @@ contract ProtectedVaultFixture is FlashSentinelProtected {
     {}
 
     function deposit() external payable whenNotSentinelFrozen {}
+}
+
+contract MockERC20 {
+    mapping(address => uint256) public balanceOf;
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+contract ExternalAssetVault is FlashSentinelProtected {
+    event Upgraded(address indexed implementation);
+
+    MockERC20 public immutable token;
+    bytes32 public evacuatedIncident;
+
+    constructor(address shield, address harbor, MockERC20 token_) FlashSentinelProtected(shield, harbor) {
+        token = token_;
+    }
+
+    function deposit() external payable whenSentinelActive {}
+
+    function upgradeTo(address implementation) external whenSentinelActive {
+        emit Upgraded(implementation);
+    }
+
+    function _afterEmergencyFreeze(address payable harbor, bytes32 incidentId) internal override {
+        require(frozen && address(this).balance == 0, "HOOK_RAN_BEFORE_FREEZE_OR_ETH_SWEEP");
+        evacuatedIncident = incidentId;
+        require(token.transfer(harbor, token.balanceOf(address(this))), "TOKEN_SWEEP_FAILED");
+    }
 }
 
 contract FlashSentinelProtectedTest {
@@ -73,6 +119,7 @@ contract FlashSentinelProtectedTest {
         uint256 harborBefore = SAFE_HARBOR.balance;
 
         require(vault.sentinelShield() == SHIELD, "WRONG_SHIELD");
+        require(vault.sentinelSafeHarbor() == SAFE_HARBOR, "WRONG_CONFIGURED_HARBOR");
         vm.prank(SHIELD);
         uint256 evacuated = vault.emergencyFreezeAndEvacuate(SAFE_HARBOR, INCIDENT);
         require(evacuated == DEPOSIT, "WRONG_EVACUATED_AMOUNT");
@@ -142,6 +189,7 @@ contract FlashSentinelTest {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     address internal constant OMNI_SYSTEM = 0x8888888888888888888888888888888888888888;
     uint256 internal constant BASE_SEPOLIA = 84532;
+    uint256 internal constant IGNORE_TOPIC = 0xa65f96fc951c35ead38878e0f0b7a3c744a6f5ccc1476b313353ce31712313ad;
 
     MockOmniSystemForFoundry internal mockSys;
     MockCallbackProxyForFoundry internal mockProxy;
@@ -263,6 +311,142 @@ contract FlashSentinelTest {
         reactive.react(rec);
     }
 
+    function testShieldRejectsUnauthorizedCallbackProxy() public {
+        bytes32 incidentId = keccak256("unauthorized-proxy");
+        bytes memory payload = _mitigationPayload(incidentId);
+        MockCallbackProxyForFoundry otherProxy = new MockCallbackProxyForFoundry();
+
+        vm.expectRevert(abi.encodeWithSignature("NotAuthorized(address,address)", address(otherProxy), address(mockProxy)));
+        otherProxy.forward(address(shield), payload);
+
+        _assertMitigationRejected(incidentId);
+    }
+
+    function testShieldRejectsUnauthorizedReactiveSender() public {
+        bytes32 incidentId = keccak256("unauthorized-reactive-sender");
+        bytes memory payload = _stampReactiveSender(_mitigationPayload(incidentId), maliciousImpl);
+
+        vm.expectRevert(abi.encodeWithSignature("CallbackNotAuthorized(address,address)", maliciousImpl, address(reactive)));
+        mockProxy.forward(address(shield), payload);
+
+        _assertMitigationRejected(incidentId);
+    }
+
+    function testShieldRejectsIncidentReplayAfterCooldown() public {
+        bytes32 incidentId = keccak256("replay");
+        bytes memory payload = _mitigationPayload(incidentId);
+        mockProxy.forward(address(shield), payload);
+        uint64 firstMitigation = shield.lastMitigationTimestamp(address(vault));
+        vm.warp(firstMitigation + shield.cooldownSeconds());
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "INCIDENT_ALREADY_PROCESSED"));
+        mockProxy.forward(address(shield), payload);
+
+        require(shield.processedIncidents(incidentId), "INCIDENT_MUST_STAY_PROCESSED");
+        require(shield.getIncidentCount() == 1, "REPLAY_RECORDED");
+        require(shield.lastMitigationTimestamp(address(vault)) == firstMitigation, "REPLAY_CHANGED_COOLDOWN");
+    }
+
+    function testShieldCooldownUsesTimestampAndAllowsRetryAtBoundary() public {
+        mockProxy.forward(address(shield), _mitigationPayload(keccak256("first")));
+        uint64 firstMitigation = shield.lastMitigationTimestamp(address(vault));
+        uint64 deadline = firstMitigation + shield.cooldownSeconds();
+        bytes32 secondIncident = keccak256("second");
+        bytes memory secondPayload = _mitigationPayload(secondIncident);
+
+        vm.warp(deadline - 1);
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "COOLDOWN_ACTIVE"));
+        mockProxy.forward(address(shield), secondPayload);
+        require(!shield.processedIncidents(secondIncident), "COOLDOWN_CONSUMED_INCIDENT");
+        require(shield.getIncidentCount() == 1, "REJECTED_INCIDENT_RECORDED");
+        require(shield.lastMitigationTimestamp(address(vault)) == firstMitigation, "COOLDOWN_TIMESTAMP_CHANGED");
+
+        vm.warp(deadline);
+        mockProxy.forward(address(shield), secondPayload);
+        require(shield.processedIncidents(secondIncident), "RETRY_NOT_PROCESSED");
+        require(shield.getIncidentCount() == 2, "RETRY_NOT_RECORDED");
+        require(shield.getIncident(1).callbackTimestamp == deadline, "WRONG_CALLBACK_TIMESTAMP");
+        require(shield.lastMitigationTimestamp(address(vault)) == deadline, "WRONG_MITIGATION_TIMESTAMP");
+    }
+
+    function testAdminChangedRequestsTypeTwoScoreNinetyFive() public {
+        vm.recordLogs();
+        vault.changeAdmin(maliciousImpl);
+        _deliverRecordedLog(1);
+        _forwardOnlyCallback();
+
+        FlashSentinelShield.IncidentRecord memory incident = shield.getIncident(0);
+        require(incident.vault == address(vault), "WRONG_TARGET_VAULT");
+        require(incident.threatType == 2 && incident.threatScore == 95, "WRONG_ADMIN_CLASSIFICATION");
+        require(
+            incident.evidenceHash == keccak256(abi.encodePacked("ADMIN_CHANGED", initialAdmin, maliciousImpl)),
+            "WRONG_ADMIN_EVIDENCE"
+        );
+        require(vault.frozen(), "VAULT_NOT_FROZEN");
+    }
+
+    function testAllowlistUpdatedGrantAndRevokeChangeReactDecisions() public {
+        vm.recordLogs();
+        registry.setAllowlistedImplementation(address(vault), maliciousImpl, true);
+        _deliverRecordedLog(1);
+        require(reactive.allowlistedImpls(address(vault), maliciousImpl), "GRANT_NOT_SYNCED");
+
+        vm.recordLogs();
+        vault.upgradeTo(maliciousImpl);
+        _deliverRecordedLog(2);
+        require(reactive.benignIgnored() == 1, "GRANTED_UPGRADE_NOT_IGNORED");
+        require(mockSys.callbackCount() == 0, "GRANTED_UPGRADE_REQUESTED_CALLBACK");
+
+        vm.recordLogs();
+        registry.setAllowlistedImplementation(address(vault), maliciousImpl, false);
+        _deliverRecordedLog(3);
+        require(!reactive.allowlistedImpls(address(vault), maliciousImpl), "REVOCATION_NOT_SYNCED");
+
+        vm.recordLogs();
+        vault.upgradeTo(maliciousImpl);
+        _deliverRecordedLog(4);
+        _forwardOnlyCallback();
+        require(shield.getIncident(0).threatType == 1 && vault.frozen(), "REVOKED_UPGRADE_NOT_MITIGATED");
+    }
+
+    function testExternalSdkVaultEnrollmentSubscribesAndEvacuatesEthAndTokens() public {
+        MockERC20 token = new MockERC20();
+        ExternalAssetVault externalVault = new ExternalAssetVault(address(shield), safeHarbor, token);
+        address target = address(externalVault);
+        uint256 depositWei = 2 ether;
+        uint256 depositTokens = 750 ether;
+        externalVault.deposit{value: depositWei}();
+        token.mint(target, depositTokens);
+        uint256 harborBefore = safeHarbor.balance;
+        uint256 shieldBefore = address(shield).balance;
+
+        uint256 subscriptionsBefore = mockSys.subscriptionCount();
+        _expectVaultSubscription(target, reactive.TOPIC_UPGRADED());
+        _expectVaultSubscription(target, reactive.TOPIC_ADMIN_CHANGED());
+        _expectVaultSubscription(target, reactive.TOPIC_LARGE_DRAIN());
+        vm.recordLogs();
+        registry.enrollVault(target, externalVault.sentinelSafeHarbor(), allowlistedImpl, 2500);
+        _deliverRecordedLog(1);
+        require(mockSys.subscriptionCount() == subscriptionsBefore + 3, "WRONG_DYNAMIC_SUBSCRIPTION_COUNT");
+
+        vm.recordLogs();
+        externalVault.upgradeTo(maliciousImpl);
+        _deliverRecordedLog(2);
+        _forwardOnlyCallback();
+
+        FlashSentinelShield.IncidentRecord memory incident = shield.getIncident(0);
+        require(externalVault.frozen(), "SDK_VAULT_NOT_FROZEN");
+        require(incident.vault == target && incident.safeHarbor == safeHarbor, "WRONG_INCIDENT_ADDRESSES");
+        require(incident.incidentId != bytes32(0) && externalVault.evacuatedIncident() == incident.incidentId, "WRONG_HOOK_INCIDENT");
+        require(incident.evacuatedWei == depositWei && target.balance == 0, "WRONG_ETH_EVACUATION");
+        require(safeHarbor.balance == harborBefore + depositWei, "HARBOR_ETH_MISMATCH");
+        require(token.balanceOf(target) == 0 && token.balanceOf(safeHarbor) == depositTokens, "WRONG_TOKEN_EVACUATION");
+        require(address(shield).balance == shieldBefore, "GAS_RESERVE_TOUCHED");
+
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "FLASH_SENTINEL_VAULT_FROZEN"));
+        externalVault.deposit();
+    }
+
     function testDynamicRuntimeSubscriptionInsideReact() public {
         address secondVault = address(0x9999);
         uint256 beforeSubs = mockSys.subscriptionCount();
@@ -316,8 +500,8 @@ contract FlashSentinelTest {
         require(safeHarbor.balance == 5 ether, "L1_TREASURY_NOT_EVACUATED");
     }
 
-    function testFuzzRapidDrainThreshold(uint16 drainBps) public {
-        if (drainBps == 0 || drainBps > 10000) return;
+    function testFuzzRapidDrainThreshold(uint16 inputBps) public {
+        uint16 drainBps = (inputBps % 10_000) + 1;
         IReactive.LogRecord memory rec = IReactive.LogRecord({
             chainId: BASE_SEPOLIA,
             contractAddress: address(vault),
@@ -392,6 +576,50 @@ contract FlashSentinelTest {
         require(fuzzedVault.frozen(), "FUZZ_VAULT_NOT_FROZEN");
         require(safeHarbor.balance == safeBefore + amount, "FUZZ_EVACUATION_MISMATCH");
         require(address(shield).balance == shieldBefore, "INVARIANT_VIOLATION_GAS_RESERVE_TOUCHED");
+    }
+
+    function _mitigationPayload(bytes32 incidentId) internal view returns (bytes memory) {
+        return abi.encodeCall(
+            FlashSentinelShield.executeMitigation,
+            (address(reactive), incidentId, address(vault), 1, 100, uint64(block.timestamp), bytes32(0))
+        );
+    }
+
+    function _assertMitigationRejected(bytes32 incidentId) internal view {
+        require(!shield.processedIncidents(incidentId), "UNAUTHORIZED_INCIDENT_PROCESSED");
+        require(shield.getIncidentCount() == 0, "UNAUTHORIZED_INCIDENT_RECORDED");
+        require(!vault.frozen() && address(vault).balance == 10 ether, "UNAUTHORIZED_VAULT_CHANGE");
+    }
+
+    function _deliverRecordedLog(uint256 txHash) internal {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        require(logs.length == 1, "EXPECTED_ONE_ORIGIN_LOG");
+        Vm.Log memory entry = logs[0];
+        IReactive.LogRecord memory rec;
+        rec.chainId = BASE_SEPOLIA;
+        rec.contractAddress = entry.emitter;
+        rec.topic0 = uint256(entry.topics[0]);
+        if (entry.topics.length > 1) rec.topic1 = uint256(entry.topics[1]);
+        if (entry.topics.length > 2) rec.topic2 = uint256(entry.topics[2]);
+        rec.data = entry.data;
+        rec.blockNumber = block.number;
+        rec.txHash = txHash;
+        mockSys.deliver(payable(address(reactive)), rec);
+    }
+
+    function _expectVaultSubscription(address target, uint256 topic) internal {
+        vm.expectCall(
+            OMNI_SYSTEM,
+            abi.encodeCall(mockSys.subscribe, (BASE_SEPOLIA, target, topic, IGNORE_TOPIC, IGNORE_TOPIC, IGNORE_TOPIC))
+        );
+    }
+
+    function _forwardOnlyCallback() internal {
+        require(mockSys.callbackCount() == 1, "EXPECTED_ONE_CALLBACK");
+        (uint256 chainId, address recipient, uint64 gasLimit, bytes memory payload) = mockSys.lastCallback();
+        require(chainId == BASE_SEPOLIA && recipient == address(shield), "WRONG_CALLBACK_ROUTE");
+        require(gasLimit == reactive.CALLBACK_GAS_LIMIT(), "WRONG_CALLBACK_GAS_LIMIT");
+        mockProxy.forward(recipient, _stampReactiveSender(payload, address(reactive)));
     }
 
     function _stampReactiveSender(bytes memory payload, address sender) internal pure returns (bytes memory out) {
