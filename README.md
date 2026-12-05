@@ -1,6 +1,6 @@
 # FlashSentinel
 
-FlashSentinel uses Reactive Omni to subscribe to vault events on enrollment and route authenticated freeze-and-sweep callbacks across testnets. [Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo](https://youtu.be/9ST2IjDw1gQ)
+FlashSentinel uses Reactive Omni to subscribe to vault events on enrollment and route authenticated freeze-and-sweep callbacks across testnets. [Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo](https://youtu.be/9ST2IjDw1gQ) · [Download 1080p demo](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4)
 
 ## Live testnet proof
 
