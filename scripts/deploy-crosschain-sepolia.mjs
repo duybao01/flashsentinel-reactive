@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
 import { compileAll } from './compile.mjs';
+import { verifySourcifyV2 } from './sourcify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -18,49 +19,6 @@ function loadEnv() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function verifySourcifyV2(chainId, address, contractPath, contractName) {
-  const sources = {};
-  const contractsDir = path.join(ROOT, 'contracts');
-  for (const f of fs.readdirSync(contractsDir).filter((x) => x.endsWith('.sol'))) {
-    sources[`contracts/${f}`] = { content: fs.readFileSync(path.join(contractsDir, f), 'utf8') };
-  }
-  const libBase = path.join(ROOT, 'lib', 'reactive-lib-omni', 'src');
-  const walk = (dir, prefix) => {
-    if (!fs.existsSync(dir)) return;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) walk(full, `${prefix}/${ent.name}`);
-      else if (ent.name.endsWith('.sol')) {
-        sources[`@reactive/${prefix}/${ent.name}`] = { content: fs.readFileSync(full, 'utf8') };
-      }
-    }
-  };
-  walk(libBase, 'src');
-
-  const body = {
-    stdJsonInput: {
-      language: 'Solidity',
-      sources,
-      settings: { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun' },
-    },
-    compilerVersion: '0.8.29+commit.ab55807c',
-    contractIdentifier: `${contractPath}:${contractName}`,
-  };
-  try {
-    const res = await fetch(`https://sourcify.dev/server/v2/verify/${chainId}/${address}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
-    console.log(`[SOURCIFY ${chainId}] ${contractName} (${address}): HTTP ${res.status} ${text.slice(0, 180)}`);
-    return res.ok;
-  } catch (e) {
-    console.log(`[SOURCIFY ${chainId}] ${contractName} err: ${e.message}`);
-    return false;
-  }
-}
 
 async function main() {
   loadEnv();
@@ -218,9 +176,9 @@ async function main() {
 
   // 7. Verify all 3 new Ethereum Sepolia contracts on Sourcify v2
   console.log('[7/7] Verifying all 3 Ethereum Sepolia (11155111) contracts on Sourcify API v2...');
-  const v1 = await verifySourcifyV2(11155111, ethVaultAddr, 'contracts/MonitoredDeFiVault.sol', 'MonitoredDeFiVault');
-  const v2 = await verifySourcifyV2(11155111, ethRegAddr, 'contracts/FlashSentinelRegistry.sol', 'FlashSentinelRegistry');
-  const v3 = await verifySourcifyV2(11155111, ethShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield');
+  const v1 = await verifySourcifyV2(11155111, ethVaultAddr, 'contracts/MonitoredDeFiVault.sol', 'MonitoredDeFiVault', ethVault.deploymentTransaction().hash);
+  const v2 = await verifySourcifyV2(11155111, ethRegAddr, 'contracts/FlashSentinelRegistry.sol', 'FlashSentinelRegistry', ethReg.deploymentTransaction().hash);
+  const v3 = await verifySourcifyV2(11155111, ethShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield', ethShield.deploymentTransaction().hash);
 
   proof.crossChainProof = {
     deployedAt: new Date().toISOString(),

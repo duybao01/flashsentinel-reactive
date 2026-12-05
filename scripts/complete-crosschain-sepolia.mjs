@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
 import { compileAll } from './compile.mjs';
+import { requireSourcifyExactMatch, verifySourcifyV2 } from './sourcify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -18,40 +19,15 @@ function loadEnv() {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function verifySourcifyV2(chainId, address, contractPath, contractName) {
-  const sources = {};
-  const contractsDir = path.join(ROOT, 'contracts');
-  for (const f of fs.readdirSync(contractsDir).filter((x) => x.endsWith('.sol'))) {
-    sources[`contracts/${f}`] = { content: fs.readFileSync(path.join(contractsDir, f), 'utf8') };
-  }
-  const libBase = path.join(ROOT, 'lib', 'reactive-lib-omni', 'src');
-  const walk = (dir, prefix) => {
-    if (!fs.existsSync(dir)) return;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) walk(full, `${prefix}/${ent.name}`);
-      else if (ent.name.endsWith('.sol')) {
-        sources[`@reactive/${prefix}/${ent.name}`] = { content: fs.readFileSync(full, 'utf8') };
-      }
-    }
-  };
-  walk(libBase, 'src');
-  const res = await fetch(`https://sourcify.dev/server/v2/verify/${chainId}/${address}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      stdJsonInput: { language: 'Solidity', sources, settings: { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun' } },
-      compilerVersion: '0.8.29+commit.ab55807c',
-      contractIdentifier: `${contractPath}:${contractName}`,
-    }),
-  });
-  console.log(`[SOURCIFY ${chainId}] ${contractName} (${address}): HTTP ${res.status} ${(await res.text()).slice(0, 140)}`);
-  return res.ok;
-}
-
 async function main() {
   loadEnv();
   const pk = process.env.DEPLOYER_PRIVATE_KEY;
+  if (!pk) throw new Error('Missing DEPLOYER_PRIVATE_KEY');
+  const demoAddress = process.env.DEMO_IMPLEMENTATION_ADDRESS?.trim();
+  if (!demoAddress || !ethers.isAddress(demoAddress) || ethers.getAddress(demoAddress) === ethers.ZeroAddress) {
+    throw new Error('DEMO_IMPLEMENTATION_ADDRESS must be a nonzero Base Sepolia test implementation address');
+  }
+  const demoImplementation = ethers.getAddress(demoAddress);
   const baseRpc = 'https://base-sepolia-rpc.publicnode.com';
   const ethRpc = 'https://ethereum-sepolia-rpc.publicnode.com';
   const lasnaRpc = 'https://lasna-rpc.rnk.dev/';
@@ -61,11 +37,10 @@ async function main() {
   const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
   const baseVaultAddr = proof.contracts.MonitoredDeFiVault;
   const baseRegistryAddr = proof.contracts.FlashSentinelRegistry;
-  // Reuse already-deployed & Sourcify EXACT_MATCH verified Eth Sepolia Vault + Registry!
+  // Confirm the reused Ethereum Sepolia vault and registry before sending any transactions.
   const ethVaultAddr = '0xcD71776B7AF2A3190Ec411e80A681A933a2f21CB';
   const ethRegAddr = '0xb1675E0baACF52D672E3b95eE6630F3d039150F9';
   const allowlistedV2 = '0x0000000000000000000000000000000000002002';
-  const maliciousCrossImpl = '0x000000000000000000000000000000000000CAFE';
 
   const compiled = compileAll();
   const baseProvider = new ethers.JsonRpcProvider(baseRpc);
@@ -74,6 +49,23 @@ async function main() {
   const baseWallet = new ethers.Wallet(pk, baseProvider);
   const ethWallet = new ethers.Wallet(pk, ethProvider);
   const lasnaWallet = new ethers.Wallet(pk, lasnaProvider);
+  const baseRegistry = new ethers.Contract(baseRegistryAddr, compiled.FlashSentinelRegistry.abi, baseProvider);
+  const baseVault = new ethers.Contract(baseVaultAddr, compiled.MonitoredDeFiVault.abi, baseWallet);
+  const [baseNetwork, demoCode, isAllowlisted, [vVault, vRegistry]] = await Promise.all([
+    baseProvider.getNetwork(),
+    baseProvider.getCode(demoImplementation),
+    baseRegistry.allowlistedImplementations(baseVaultAddr, demoImplementation),
+    Promise.all([
+      requireSourcifyExactMatch(11155111, ethVaultAddr, 'contracts/MonitoredDeFiVault.sol:MonitoredDeFiVault'),
+      requireSourcifyExactMatch(11155111, ethRegAddr, 'contracts/FlashSentinelRegistry.sol:FlashSentinelRegistry'),
+    ]),
+  ]);
+  if (baseNetwork.chainId !== 84532n || demoCode === '0x') {
+    throw new Error('DEMO_IMPLEMENTATION_ADDRESS must have deployed code on Base Sepolia');
+  }
+  if (isAllowlisted || demoImplementation === ethers.getAddress(allowlistedV2)) {
+    throw new Error('DEMO_IMPLEMENTATION_ADDRESS must be outside the vault allowlist');
+  }
 
   console.log('Balances -> EthSep:', ethers.formatEther(await ethProvider.getBalance(ethWallet.address)), '| Lasna:', ethers.formatEther(await lasnaProvider.getBalance(lasnaWallet.address)), '| BaseSep:', ethers.formatEther(await baseProvider.getBalance(baseWallet.address)));
 
@@ -105,10 +97,9 @@ async function main() {
   console.log('  Wired! Waiting 4s for Lasna subscriptions...');
   await sleep(4000);
 
-  // 4. Trigger Base Sepolia Origin Attack -> Lasna -> Eth Sepolia L1 Treasury Freeze & Evacuation!
-  console.log('[4/5] Triggering Base Sepolia (84532) Origin Exploit (upgradeTo 0x...CAFE)...');
-  const baseVault = new ethers.Contract(baseVaultAddr, compiled.MonitoredDeFiVault.abi, baseWallet);
-  const originTx = await baseVault.upgradeTo(maliciousCrossImpl, {
+  // 4. Emit the controlled upgrade signal from the monitored Base Sepolia test vault.
+  console.log('[4/5] Sending controlled Base Sepolia test upgrade for cross-chain mitigation...');
+  const originTx = await baseVault.upgradeTo(demoImplementation, {
     gasLimit: 80_000n,
     maxFeePerGas: 12_000_000n,
     maxPriorityFeePerGas: 2_000_000n,
@@ -169,7 +160,7 @@ async function main() {
   }
 
   console.log('[5/5] Verifying new Eth Sepolia FlashSentinelShield on Sourcify API v2...');
-  const vShield = await verifySourcifyV2(11155111, ethShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield');
+  const vShield = await verifySourcifyV2(11155111, ethShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield', ethShield.deploymentTransaction().hash);
 
   proof.crossChainProof = {
     deployedAt: new Date().toISOString(),
@@ -184,10 +175,10 @@ async function main() {
       EthSepoliaTreasuryVault: ethVaultAddr,
       EthSepoliaShield: ethShieldAddr,
     },
-    sourcifyVerified: { vault: true, registry: true, shield: vShield },
+    sourcifyVerified: { vault: vVault, registry: vRegistry, shield: vShield },
     execution: {
       id: 'cross-chain-base-to-sepolia',
-      label: 'TRUE Cross-Chain: Base Sepolia (84532) Proxy Exploit -> Eth Sepolia (11155111) L1 Treasury Evacuation',
+      label: 'Controlled Base Sepolia Upgrade Signal -> Ethereum Sepolia Treasury Evacuation',
       originChain: 'Base Sepolia (84532)',
       destinationChain: 'Ethereum Sepolia (11155111)',
       originTxHash: originRec.hash,

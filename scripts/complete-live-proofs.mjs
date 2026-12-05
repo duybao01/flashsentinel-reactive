@@ -37,7 +37,7 @@ const reactive = new ethers.Contract(REACTIVE_ADDR, loadAbi('FlashSentinelReacti
 async function findShieldLogNearBlock(incidentId, startBlock) {
   const latest = await baseProvider.getBlockNumber();
   for (let from = startBlock; from <= latest; from += 180) {
-    const to = Math.min(latest, from + 180);
+    const to = Math.min(latest, from + 179);
     const logs = await shield.queryFilter(shield.filters.ShieldExecuted(incidentId), from, to);
     if (logs.length > 0) return logs[0];
   }
@@ -52,9 +52,10 @@ async function waitForCallback(expectedCount, originBlock, originIncludedMs) {
       const detectedMs = Date.now();
       const rec = await shield.getIncident(expectedCount - 1);
       const log = await findShieldLogNearBlock(rec.incidentId, originBlock);
+      if (!log) throw new Error(`Missing ShieldExecuted receipt log for incident ${rec.incidentId}`);
       return {
-        callbackTxHash: log?.transactionHash || null,
-        callbackBlockNumber: log?.blockNumber || null,
+        callbackTxHash: log.transactionHash,
+        callbackBlockNumber: log.blockNumber,
         wallClockLatencyMs: detectedMs - originIncludedMs,
         incidentId: rec.incidentId,
         threatType: Number(rec.threatType),
@@ -85,26 +86,34 @@ async function waitForReactiveThreat(expectedCallbacks, lasnaStartBlock) {
     }
     await sleep(800);
   }
-  return { reactiveTxHash: null, reactiveBlockNumber: null };
+  throw new Error(`Timeout waiting for Lasna threat #${expectedCallbacks}`);
 }
 
-// 1. Recover exact callback TX hash for Scenario 1 (already executed in 1s!)
+// 1. Recover the historical callback and its block-timestamp delta.
 const attack1OriginTx = '0xd071170d306a07ef75f937fa45c9fad29457726f7f1c0a56204af1c2a34bc9b4';
 const attack1Receipt = await baseProvider.getTransactionReceipt(attack1OriginTx);
+if (attack1Receipt?.status !== 1) throw new Error('Historical upgrade receipt missing or reverted');
 const inc0 = await shield.getIncident(0);
 const inc0Log = await findShieldLogNearBlock(inc0.incidentId, attack1Receipt.blockNumber);
-console.log('Recovered Scenario 1 Callback TX:', inc0Log?.transactionHash, '| block delta:', inc0Log ? inc0Log.blockNumber - attack1Receipt.blockNumber : '?', '| on-chain latency:', Number(inc0.endToEndSeconds), 's');
+if (!inc0Log) throw new Error(`Missing historical ShieldExecuted log for ${inc0.incidentId}`);
+const [originBlock, callbackBlock] = await Promise.all([
+  baseProvider.getBlock(attack1Receipt.blockHash),
+  baseProvider.getBlock(inc0Log.blockHash),
+]);
+if (!originBlock || !callbackBlock) throw new Error('Missing historical origin or callback block');
+const historicalSeconds = callbackBlock.timestamp - originBlock.timestamp;
+if (historicalSeconds !== Number(inc0.endToEndSeconds)) throw new Error('Historical block-timestamp delta mismatch');
+console.log('Recovered Scenario 1 Callback TX:', inc0Log.transactionHash, '| on-chain latency:', historicalSeconds, 's');
 
 const scenarios = [
   {
     id: 'benign-allowlisted-upgrade',
-    label: 'Allowlisted EIP-1967 Upgrade (Zero False-Positive Filter)',
+    label: 'Allowlisted EIP-1967 Upgrade',
     originTxHash: '0xba1163038b388b6cc6fdd64017a5720775a3883fd31de25eadc59843f1bd65f1',
     reactiveTxHash: '0xfda31620a2af626af7f558ea1c7fa55916208b9e80c5a651c2aa404c697fb11a',
     callbackTxHash: null,
     callbackExpected: false,
     vaultRemainedActive: true,
-    threatScore: 0,
   },
   {
     id: 'malicious-proxy-upgrade',
@@ -112,17 +121,16 @@ const scenarios = [
     originTxHash: attack1OriginTx,
     originBlockNumber: attack1Receipt.blockNumber,
     reactiveTxHash: '0x846b75d86f07ce28d6131900f560fac240da2cf509c04b4fd64ad63a3588315a',
-    callbackTxHash: inc0Log?.transactionHash || null,
-    callbackBlockNumber: inc0Log?.blockNumber || null,
-    baseSepoliaBlockDelta: inc0Log ? inc0Log.blockNumber - attack1Receipt.blockNumber : null,
-    wallClockLatencyMs: Number(inc0.endToEndSeconds) * 1000,
+    callbackTxHash: inc0Log.transactionHash,
+    callbackBlockNumber: inc0Log.blockNumber,
+    baseSepoliaBlockDelta: inc0Log.blockNumber - attack1Receipt.blockNumber,
     incidentId: inc0.incidentId,
     threatType: Number(inc0.threatType),
     threatScore: Number(inc0.threatScore),
     originTimestamp: Number(inc0.originTimestamp),
     reactiveTimestamp: Number(inc0.reactiveTimestamp),
     callbackTimestamp: Number(inc0.callbackTimestamp),
-    endToEndSeconds: Number(inc0.endToEndSeconds),
+    endToEndSeconds: historicalSeconds,
     evacuatedWei: inc0.evacuatedWei.toString(),
   },
 ];
@@ -146,7 +154,7 @@ scenarios.push({
   originTxHash: tx2.hash,
   originBlockNumber: rec2.blockNumber,
   reactiveTxHash: r2.reactiveTxHash,
-  baseSepoliaBlockDelta: cb2.callbackBlockNumber ? cb2.callbackBlockNumber - rec2.blockNumber : null,
+  baseSepoliaBlockDelta: cb2.callbackBlockNumber - rec2.blockNumber,
   ...cb2,
 });
 console.log(`Scenario 2 COMPLETE! reactive=${r2.reactiveTxHash} | cb=${cb2.callbackTxHash} | onChain=${cb2.endToEndSeconds}s | wallClock=${cb2.wallClockLatencyMs}ms`);
@@ -170,12 +178,13 @@ scenarios.push({
   originTxHash: tx3.hash,
   originBlockNumber: rec3.blockNumber,
   reactiveTxHash: r3.reactiveTxHash,
-  baseSepoliaBlockDelta: cb3.callbackBlockNumber ? cb3.callbackBlockNumber - rec3.blockNumber : null,
+  baseSepoliaBlockDelta: cb3.callbackBlockNumber - rec3.blockNumber,
   ...cb3,
 });
 console.log(`Scenario 3 COMPLETE! reactive=${r3.reactiveTxHash} | cb=${cb3.callbackTxHash} | onChain=${cb3.endToEndSeconds}s | wallClock=${cb3.wallClockLatencyMs}ms`);
 
-const finalSafeBal = await baseProvider.getBalance(safeHarbor);
+const totalEvacuatedWei = [inc0.evacuatedWei, cb2.evacuatedWei, cb3.evacuatedWei]
+  .reduce((sum, amount) => sum + BigInt(amount), 0n);
 const proof = {
   deployedAt: new Date().toISOString(),
   network: {
@@ -190,7 +199,7 @@ const proof = {
   },
   deployer: baseWallet.address,
   safeHarbor,
-  totalEvacuatedToSafeHarborWei: finalSafeBal.toString(),
+  totalEvacuatedToSafeHarborWei: totalEvacuatedWei.toString(),
   contracts: {
     MonitoredDeFiVault: VAULT_ADDR,
     FlashSentinelRegistry: REG_ADDR,
@@ -205,4 +214,4 @@ const outPath = path.join(ROOT, 'deployments', 'live-proof.json');
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, JSON.stringify(proof, null, 2), 'utf8');
 console.log('\nALL 4 LIVE 3-HOP PROOFS SAVED TO', outPath);
-console.log('Total ETH autonomously evacuated to SafeHarbor:', ethers.formatEther(finalSafeBal), 'ETH');
+console.log('Total ETH from recorded evacuations:', ethers.formatEther(totalEvacuatedWei), 'ETH');

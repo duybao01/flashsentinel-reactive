@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
 import { compileAll } from './compile.mjs';
+import { verifySourcifyV2 } from './sourcify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -17,37 +18,6 @@ function loadEnv() {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function verifySourcifyV2(chainId, address, contractPath, contractName) {
-  const sources = {};
-  const contractsDir = path.join(ROOT, 'contracts');
-  for (const f of fs.readdirSync(contractsDir).filter((x) => x.endsWith('.sol'))) {
-    sources[`contracts/${f}`] = { content: fs.readFileSync(path.join(contractsDir, f), 'utf8') };
-  }
-  const libBase = path.join(ROOT, 'lib', 'reactive-lib-omni', 'src');
-  const walk = (dir, prefix) => {
-    if (!fs.existsSync(dir)) return;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) walk(full, `${prefix}/${ent.name}`);
-      else if (ent.name.endsWith('.sol')) {
-        sources[`@reactive/${prefix}/${ent.name}`] = { content: fs.readFileSync(full, 'utf8') };
-      }
-    }
-  };
-  walk(libBase, 'src');
-  const res = await fetch(`https://sourcify.dev/server/v2/verify/${chainId}/${address}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      stdJsonInput: { language: 'Solidity', sources, settings: { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun' } },
-      compilerVersion: '0.8.29+commit.ab55807c',
-      contractIdentifier: `${contractPath}:${contractName}`,
-    }),
-  });
-  console.log(`[SOURCIFY ${chainId}] ${contractName} (${address}): HTTP ${res.status}`);
-  return res.ok || res.status === 409;
-}
 
 async function main() {
   loadEnv();
@@ -184,8 +154,8 @@ async function main() {
   }
 
   console.log('[6/6] Verifying Vault #2 & DynamicShield on Sourcify API v2 (11155111)...');
-  await verifySourcifyV2(11155111, vault2Addr, 'contracts/MonitoredDeFiVault.sol', 'MonitoredDeFiVault');
-  await verifySourcifyV2(11155111, dynShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield');
+  await verifySourcifyV2(11155111, vault2Addr, 'contracts/MonitoredDeFiVault.sol', 'MonitoredDeFiVault', vault2.deploymentTransaction().hash);
+  await verifySourcifyV2(11155111, dynShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield', dynShield.deploymentTransaction().hash);
 
   proof.dynamicSubscribeProof = {
     provedAt: new Date().toISOString(),

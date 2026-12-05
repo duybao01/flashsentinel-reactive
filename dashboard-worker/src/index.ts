@@ -64,7 +64,7 @@ const LIVE_PROOF: any = {
   "scenarios": [
     {
       "id": "benign-allowlisted-upgrade",
-      "label": "Allowlisted Upgrade (Zero False-Positive Filter)",
+      "label": "Allowlisted Upgrade",
       "originTxHash": "0xfddaff6683d1484117206d103d11508cfd847e7537a384c7bb90f61826137bcf",
       "reactiveTxHash": "0xdc1c9c7fe4af46c1ea611bdd6bacb34bd47747b382148eab70382a0842e69a5b",
       "callbackExpected": false,
@@ -247,7 +247,8 @@ async function rpcCall(urlOrList: string | string[], method: string, params: unk
 
 function hexToDec(hex: unknown): number | null {
   if (!hex || typeof hex !== 'string' || !hex.startsWith('0x')) return null;
-  try { return Number(BigInt(hex)); } catch { return null; }
+  const value = Number(hex);
+  return /^0x[0-9a-f]+$/i.test(hex) && Number.isSafeInteger(value) ? value : null;
 }
 
 function hexToWeiString(hex: unknown): string | null {
@@ -445,7 +446,7 @@ async function getNetworkTelemetry() {
     );
   }
 
-  const [baseBatch, lasnaBatch, ethBatch] = await Promise.all([
+  const [base, lasna, eth] = await Promise.allSettled([
     rpcBatch(BASE_SEPOLIA_RPCS, [
       { method: 'eth_blockNumber', params: [] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelShield, data: SEL_INCIDENT_COUNT }, 'latest'] },
@@ -453,22 +454,31 @@ async function getNetworkTelemetry() {
       { method: 'eth_call', params: [{ to: c.MonitoredDeFiVault, data: SEL_VAULT_FROZEN }, 'latest'] },
       { method: 'eth_getBalance', params: [LIVE_PROOF.safeHarbor, 'latest'] },
       { method: 'eth_getBalance', params: [c.FlashSentinelShield, 'latest'] },
-    ]).catch(() => [null, null, null, null, null, null]),
+    ]),
     rpcBatch(LASNA_RPC, [
       { method: 'eth_blockNumber', params: [] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelReactive, data: SEL_EVALUATED_LOGS }, 'latest'] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelReactive, data: SEL_CALLBACKS_REQ }, 'latest'] },
       { method: 'eth_call', params: [{ to: c.FlashSentinelReactive, data: SEL_BENIGN_IGNORED }, 'latest'] },
       { method: 'eth_getBalance', params: [c.FlashSentinelReactive, 'latest'] },
-    ]).catch(() => [null, null, null, null, null]),
-    rpcBatch(ETH_SEPOLIA_RPCS, ethCalls).catch(() => [null, null, null, null]),
+    ]),
+    rpcBatch(ETH_SEPOLIA_RPCS, ethCalls),
   ]);
 
-  const [baseBlockHex, shieldIncHex, enrolledHex, frozenHex, safeBalHex, shieldBalHex] = baseBatch;
-  const [lasnaBlockHex, evalLogsHex, cbReqHex, benignHex, reactiveBalHex] = lasnaBatch;
-  const [ethBlockHex, ethShieldIncHex, ethVaultFrozenHex, ethSafeBalHex] = ethBatch;
-  const baseFrozen = hexToWeiString(frozenHex);
-  const ethFrozen = hexToWeiString(ethVaultFrozenHex);
+  const [baseBlockHex, shieldIncHex, enrolledHex, frozenHex, safeBalHex, shieldBalHex] =
+    base.status === 'fulfilled' ? base.value : [];
+  const [lasnaBlockHex, evalLogsHex, cbReqHex, benignHex, reactiveBalHex] =
+    lasna.status === 'fulfilled' ? lasna.value : [];
+  const [ethBlockHex, ethShieldIncHex, ethVaultFrozenHex, ethSafeBalHex] =
+    eth.status === 'fulfilled' ? eth.value : [];
+  const baseBlock = hexToDec(baseBlockHex);
+  const lasnaBlock = hexToDec(lasnaBlockHex);
+  const ethBlock = hexToDec(ethBlockHex);
+  const baseFrozen = hexToDec(frozenHex);
+  const ethFrozen = hexToDec(ethVaultFrozenHex);
+  const baseIncidents = hexToDec(shieldIncHex);
+  const ethIncidents = hexToDec(ethShieldIncHex);
+  const evaluatedLogs = hexToDec(evalLogsHex);
 
   return {
     version: '6.0.0-omni-apex',
@@ -476,37 +486,41 @@ async function getNetworkTelemetry() {
       chainId: 84532,
       blockTimeMs: 200,
       callbackProxy: '0x476F44b11F5C942c58f4c8E3d0300E5710743585',
-      latestBlock: hexToDec(baseBlockHex),
-      status: baseBlockHex ? 'ONLINE' : 'DEGRADED',
+      latestBlock: baseBlock,
+      status: baseBlock === null ? 'DEGRADED' : 'ONLINE',
+      rpcError: base.status === 'rejected' ? String(base.reason) : null,
     },
     reactiveLasna: {
       chainId: 5318007,
       blockTimeMs: 1000,
       systemContract: '0x8888888888888888888888888888888888888888',
-      latestBlock: hexToDec(lasnaBlockHex),
-      status: lasnaBlockHex ? 'ONLINE' : 'DEGRADED',
+      latestBlock: lasnaBlock,
+      status: lasnaBlock === null ? 'DEGRADED' : 'ONLINE',
+      rpcError: lasna.status === 'rejected' ? String(lasna.reason) : null,
     },
     ethSepolia: {
       chainId: 11155111,
       blockTimeMs: 12000,
       callbackProxy: '0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4',
-      latestBlock: hexToDec(ethBlockHex),
-      status: ethBlockHex ? 'ONLINE' : 'DEGRADED',
-      crossChainIncidents: hexToDec(ethShieldIncHex),
-      l1TreasuryFrozen: ethFrozen === null ? null : ethFrozen !== '0',
-      l1SafeHarborRescuedWei: hexToWeiString(ethSafeBalHex),
+      latestBlock: ethBlock,
+      status: ethBlock === null ? 'DEGRADED' : 'ONLINE',
+      rpcError: eth.status === 'rejected' ? String(eth.reason) : null,
+      crossChainIncidents: ethIncidents,
+      l1TreasuryFrozen: ethFrozen === 0 || ethFrozen === 1 ? ethFrozen === 1 : null,
+      l1SafeHarborBalanceWei: hexToWeiString(ethSafeBalHex),
     },
     liveOnChainState: {
-      reactiveEvaluatedLogs: hexToDec(evalLogsHex),
+      reactiveEvaluatedLogs: evaluatedLogs,
       reactiveCallbacksRequested: hexToDec(cbReqHex),
       reactiveBenignIgnored: hexToDec(benignHex),
       reactiveBalanceWei: hexToWeiString(reactiveBalHex),
-      shieldIncidentsMitigated: hexToDec(shieldIncHex),
+      shieldIncidentsMitigated: baseIncidents,
       registryEnrolledVaults: hexToDec(enrolledHex),
-      vaultCurrentlyFrozen: baseFrozen === null ? null : baseFrozen !== '0',
-      safeHarborRescuedWei: hexToWeiString(safeBalHex),
+      vaultCurrentlyFrozen: baseFrozen === 0 || baseFrozen === 1 ? baseFrozen === 1 : null,
+      safeHarborBalanceWei: hexToWeiString(safeBalHex),
       shieldGasReserveWei: hexToWeiString(shieldBalHex),
-      verifiedViaLiveRpc: Boolean(evalLogsHex && shieldIncHex && ethShieldIncHex),
+      verifiedViaLiveRpc: [baseBlock, lasnaBlock, ethBlock, evaluatedLogs, baseIncidents, ethIncidents]
+        .every((value) => value !== null),
     },
     proof: LIVE_PROOF,
     timestamp: new Date().toISOString(),
@@ -514,16 +528,6 @@ async function getNetworkTelemetry() {
 }
 
 async function readOnChainIncidents() {
-  const shield = LIVE_PROOF.contracts.FlashSentinelShield;
-  const countHex = await rpcCall(BASE_SEPOLIA_RPCS, 'eth_call', [{ to: shield, data: SEL_INCIDENT_COUNT }, 'latest']);
-  const baseCount = hexToDec(countHex);
-  if (baseCount === null) throw new Error('Base Sepolia incident count unavailable');
-  const count = Math.min(20, baseCount);
-  const calls = Array.from({ length: count }, (_, i) => ({
-    method: 'eth_call',
-    params: [{ to: shield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
-  }));
-  const rawList = count > 0 ? await rpcBatch(BASE_SEPOLIA_RPCS, calls) : [];
   const typeNames: Record<number, string> = {
     1: 'EIP-1967 Proxy Upgrade',
     2: 'ProxyAdmin Takeover',
@@ -559,50 +563,53 @@ async function readOnChainIncidents() {
       };
     });
 
-  const incidents = decodeList(rawList, 'Base Sepolia (84532)');
+  const readShield = async (address: string | undefined, rpcs: string[], network: string, maxRows: number) => {
+    if (!address) throw new Error(network + ' shield address unavailable');
+    const countHex = await rpcCall(rpcs, 'eth_call', [{ to: address, data: SEL_INCIDENT_COUNT }, 'latest']);
+    const count = hexToDec(countHex);
+    if (count === null) throw new Error(network + ' incident count unavailable');
+    const calls = Array.from({ length: Math.min(maxRows, count) }, (_, i) => ({
+      method: 'eth_call',
+      params: [{ to: address, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
+    }));
+    return decodeList(await rpcBatch(rpcs, calls), network);
+  };
 
-  // Also read live Ethereum Sepolia L1 Cross-Chain Shield storage!
+  const shield = LIVE_PROOF.contracts.FlashSentinelShield;
   const ethShield = LIVE_PROOF.crossChainProof?.contracts?.EthSepoliaShield;
-  let ethIncidents: any[] = [];
-  let ethereumSepoliaError: string | null = null;
-  if (ethShield) {
-    try {
-      const eCntHex = await rpcCall(ETH_SEPOLIA_RPCS, 'eth_call', [{ to: ethShield, data: SEL_INCIDENT_COUNT }, 'latest']);
-      const ethereumCount = hexToDec(eCntHex);
-      if (ethereumCount === null) throw new Error('Incident count unavailable');
-      const eCnt = Math.min(10, ethereumCount);
-      if (eCnt > 0) {
-        const eRaw = await rpcBatch(
-          ETH_SEPOLIA_RPCS,
-          Array.from({ length: eCnt }, (_, i) => ({
-            method: 'eth_call',
-            params: [{ to: ethShield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
-          }))
-        );
-        const crossChainProof = LIVE_PROOF.crossChainProof?.execution;
-        ethIncidents = decodeList(eRaw, 'Ethereum Sepolia (11155111 · L1 Cross-Chain)').map((incident) =>
-          crossChainProof && incident.incidentId === crossChainProof.incidentId &&
-          incident.callbackTimestamp === crossChainProof.callbackTimestamp &&
-          incident.originTimestamp === 0
-            ? {
-                ...incident,
-                originToCallbackSeconds: incident.callbackTimestamp - crossChainProof.originTimestamp,
-                originToCallbackBasis: 'Origin → Callback (proof receipt block timestamps)',
-              }
-            : incident
-        );
-      }
-    } catch (error) {
-      ethereumSepoliaError = String(error);
-    }
-  }
+  const ethDynamicShield = LIVE_PROOF.dynamicSubscribeProof?.contracts?.EthSepoliaDynamicShield;
+  const [base, ethCross, ethDynamic] = await Promise.allSettled([
+    readShield(shield, BASE_SEPOLIA_RPCS, 'Base Sepolia (84532)', 20),
+    readShield(ethShield, ETH_SEPOLIA_RPCS, 'Ethereum Sepolia (11155111 · L1 Cross-Chain)', 10),
+    readShield(ethDynamicShield, ETH_SEPOLIA_RPCS, 'Ethereum Sepolia (11155111 · Dynamic Vault)', 10),
+  ]);
+  if (base.status === 'rejected') throw base.reason;
+
+  const crossChainProof = LIVE_PROOF.crossChainProof?.execution;
+  const crossIncidents = ethCross.status === 'fulfilled'
+    ? ethCross.value.map((incident) =>
+        crossChainProof && incident.incidentId === crossChainProof.incidentId &&
+        incident.callbackTimestamp === crossChainProof.callbackTimestamp &&
+        incident.originTimestamp === 0
+          ? {
+              ...incident,
+              originToCallbackSeconds: incident.callbackTimestamp - crossChainProof.originTimestamp,
+              originToCallbackBasis: 'Origin → Callback (proof receipt block timestamps)',
+            }
+          : incident
+      )
+    : [];
+  const dynamicIncidents = ethDynamic.status === 'fulfilled' ? ethDynamic.value : [];
+  const incidents = [...crossIncidents, ...dynamicIncidents, ...base.value];
 
   return {
     shield,
-    ethSepoliaShield: ethShield || null,
-    count: incidents.length + ethIncidents.length,
-    incidents: [...ethIncidents, ...incidents],
-    ethereumSepoliaError,
+    ethSepoliaShield: ethShield ?? null,
+    ethSepoliaDynamicShield: ethDynamicShield ?? null,
+    count: incidents.length,
+    incidents,
+    ethereumSepoliaError: ethCross.status === 'rejected' ? String(ethCross.reason) : null,
+    ethereumSepoliaDynamicError: ethDynamic.status === 'rejected' ? String(ethDynamic.reason) : null,
     readDirectlyFromEvmStorage: true,
   };
 }
@@ -674,16 +681,23 @@ async function verifyAllLiveProofs() {
     const rec = m.chain === 'base' ? baseReceipts[m.idx] : m.chain === 'lasna' ? lasnaReceipts[m.idx] : ethReceipts[m.idx];
     const receipt = typeof rec === 'object' && rec !== null ? rec : {};
     const status = 'status' in receipt && typeof receipt.status === 'string' ? receipt.status : 'MISSING';
+    const blockNumber = hexToDec('blockNumber' in receipt ? receipt.blockNumber : null);
+    const gasUsed = hexToDec('gasUsed' in receipt ? receipt.gasUsed : null);
+    const logsCount = 'logs' in receipt && Array.isArray(receipt.logs) ? receipt.logs.length : null;
+    const hashMatches = 'transactionHash' in receipt && typeof receipt.transactionHash === 'string' &&
+      receipt.transactionHash.toLowerCase() === m.hash.toLowerCase();
+    const hasBlockHash = 'blockHash' in receipt && isStorageWord(receipt.blockHash);
     return {
       scenarioId: m.scenarioId,
       hop: m.hop,
       network: m.chain === 'base' ? 'Base Sepolia (84532)' : m.chain === 'lasna' ? 'Reactive Lasna Omni (5318007)' : 'Ethereum Sepolia (11155111)',
       txHash: m.hash,
-      confirmed: status === '0x1',
+      confirmed: status === '0x1' && hashMatches && hasBlockHash &&
+        blockNumber !== null && gasUsed !== null && logsCount !== null,
       status,
-      blockNumber: hexToDec('blockNumber' in receipt ? receipt.blockNumber : null),
-      gasUsed: hexToDec('gasUsed' in receipt ? receipt.gasUsed : null),
-      logsCount: 'logs' in receipt && Array.isArray(receipt.logs) ? receipt.logs.length : 0,
+      blockNumber,
+      gasUsed,
+      logsCount,
     };
   });
 
@@ -707,15 +721,18 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   const ds = telemetry.proof.dynamicSubscribeProof;
   const dsTx = ds?.transactions;
   const baseRuns = telemetry.proof.scenarios.filter((run: any) => run.callbackTxHash &&
-    Number.isFinite(run.endToEndSeconds) && Number.isFinite(run.wallClockLatencyMs));
+    Number.isFinite(run.endToEndSeconds));
   const baseSeconds = baseRuns.map((run: any) => run.endToEndSeconds);
-  const baseWallClock = baseRuns.map((run: any) => run.wallClockLatencyMs);
+  const baseWallClock = baseRuns.map((run: any) => run.wallClockLatencyMs).filter(Number.isFinite);
   const numberFormat = new Intl.NumberFormat('en-US');
   const dynamicSeconds = dsTx?.callbackTimestamp - dsTx?.originTimestamp;
   const dynamicBlocks = dsTx?.ethSepoliaEvacuationCallbackBlock - dsTx?.vault2AttackBlock;
   const measuredRoutes = [
     baseRuns.length > 0
-      ? `Base Sepolia (n=${baseRuns.length}): ${Math.min(...baseSeconds)}s–${Math.max(...baseSeconds)}s on-chain / ${numberFormat.format(Math.min(...baseWallClock))}–${numberFormat.format(Math.max(...baseWallClock))} ms wall-clock`
+      ? `Base Sepolia (n=${baseRuns.length}): ${Math.min(...baseSeconds)}s–${Math.max(...baseSeconds)}s on-chain`
+        + (baseWallClock.length > 0
+          ? ` / ${numberFormat.format(Math.min(...baseWallClock))}–${numberFormat.format(Math.max(...baseWallClock))} ms wall-clock (n=${baseWallClock.length})`
+          : '')
       : '',
     Number.isFinite(xExec?.endToEndSeconds)
       ? `Base → Ethereum L1 (n=1): ${xExec.endToEndSeconds}s Origin → Callback`
@@ -755,13 +772,14 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       const originLink = `https://sepolia.basescan.org/tx/${sc.originTxHash}`;
       const reactiveLink = sc.reactiveTxHash ? `https://lasna.reactscan.net/tx/${sc.reactiveTxHash}` : null;
       const cbLink = sc.callbackTxHash ? `https://sepolia.basescan.org/tx/${sc.callbackTxHash}` : null;
+      const callbackFiltered = sc.callbackExpected === false;
       return `<tr>
         <td><strong>${sc.label}</strong></td>
         <td><a href="${originLink}" target="_blank" rel="noreferrer">${sc.originTxHash.slice(0, 12)}…</a></td>
         <td>${reactiveLink ? `<a href="${reactiveLink}" target="_blank" rel="noreferrer">${sc.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
-        <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${sc.callbackTxHash.slice(0, 12)}…</a>` : '<span class="badge ok">Ignored (0 FP)</span>'}</td>
-        <td>${sc.wallClockLatencyMs != null ? `<strong>${sc.endToEndSeconds}s Origin → Callback (block delta)</strong> (${sc.wallClockLatencyMs}ms wall · ${sc.baseSepoliaBlockDelta} blks)` : '<span class="badge ok">Filtered in react()</span>'}</td>
-        <td>${sc.threatScore ? `<span class="badge crit">${sc.threatScore}/100</span>` : '<span class="badge ok">0/100</span>'}</td>
+        <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${sc.callbackTxHash.slice(0, 12)}…</a>` : callbackFiltered ? '<span class="badge ok">Allowlisted</span>' : '<span class="badge warn">Callback unverified</span>'}</td>
+        <td>${cbLink ? `<strong>${sc.endToEndSeconds == null ? 'Callback recorded' : sc.endToEndSeconds + 's Origin → Callback (block delta)'}</strong>${sc.wallClockLatencyMs == null ? '' : ' · ' + sc.wallClockLatencyMs + ' ms wall-clock'}${sc.baseSepoliaBlockDelta == null ? '' : ' · ' + sc.baseSepoliaBlockDelta + ' blocks'}` : callbackFiltered ? '<span class="badge ok">Filtered in react()</span>' : '—'}</td>
+        <td>${Number.isFinite(sc.threatScore) ? `<span class="badge ${sc.threatScore === 0 ? 'ok' : 'crit'}">${sc.threatScore}/100</span>` : '—'}</td>
       </tr>`;
     })
     .join('');
@@ -891,14 +909,14 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
 <div class="wrap">
   <h1>Autonomous Cross-Chain Proxy &amp; Liquidity Evacuation Shield</h1>
   <p class="lead">
-    <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — verified at <strong>1s–2s Base L2</strong>, <strong>10s L2→L1</strong>, and <strong>12s Dynamic Subscribe</strong> (0 false positives).
+    <strong>Reactive Omni (<code>0x8888...8888</code>)</strong> circuit-breaker neutralizing <strong>EIP-1967 Proxy Upgrades</strong>, <strong>ProxyAdmin Takeovers</strong>, and <strong>Rapid Liquidity Drains</strong> across <strong>Base Sepolia (~200ms)</strong>, <strong>Reactive Lasna Omni</strong>, and <strong>Ethereum Sepolia L1 Treasury</strong> — measured in testnet demos at <strong>1s–2s Base L2</strong>, <strong>10s L2→L1</strong>, and <strong>12s from the Vault #2 trigger to callback</strong>.
   </p>
 
   <div class="grid-4">
     <div class="card">
       <div class="k">Base Sepolia (Origin / L2)</div>
       <div class="v" style="color:var(--teal)">${telemetry.baseSepolia.status} · #${telemetry.baseSepolia.latestBlock ?? '—'}</div>
-      <div class="sub">Chain 84532 · 200ms · 3/3 Verified</div>
+      <div class="sub">Chain 84532 · 200 ms canonical blocks · 3/3 Exact</div>
     </div>
     <div class="card">
       <div class="k">Reactive Lasna Omni</div>
@@ -908,12 +926,12 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="card hl">
       <div class="k">Ethereum Sepolia (L1 Dest)</div>
       <div class="v" style="color:#a78bfa">${telemetry.ethSepolia.status} · #${telemetry.ethSepolia.latestBlock ?? '—'}</div>
-      <div class="sub">Chain 11155111 · 5/5 Exact · ${telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ARMED'}</div>
+      <div class="sub">Chain 11155111 · 5/5 Exact · ${telemetry.ethSepolia.l1TreasuryFrozen === null ? 'STATE UNAVAILABLE' : telemetry.ethSepolia.l1TreasuryFrozen ? 'FROZEN ✓' : 'ACTIVE'}</div>
     </div>
     <div class="card">
       <div class="k">Verified On-Chain Proof</div>
       <div class="v" style="color:var(--teal)">1s–2s L2 · 10s L2→L1</div>
-      <div class="sub">${totalTxCount} Live TX Receipts · 0 FP</div>
+      <div class="sub">${totalTxCount} TX Receipts in Proof Ledger</div>
     </div>
   </div>
 
@@ -938,7 +956,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <div class="hop-box" id="hop2">
         <div class="k" style="color:var(--cyan)">HOP 2 · REACTIVE LASNA (5318007 · react() / onlySystem)</div>
         <div style="font-size:15px;font-weight:800;margin:4px 0">Autonomous Omni Threat Engine</div>
-        <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelReactive</code> (<code>onlySystem</code>) filters allowlists (0 FP), routes cross-chain targets &amp; calls <code>requestCallbackV_1_0</code>.</div>
+        <div style="font-size:12.5px;color:#cbd5e1"><code>FlashSentinelReactive</code> (<code>onlySystem</code>) ignores allowlisted upgrades, routes cross-chain targets &amp; calls <code>requestCallbackV_1_0</code>.</div>
         <div class="sub" id="hop2-stat" style="color:#7dd3fc">Zero Off-Chain Bots · Dynamic Subscribe</div>
       </div>
       <div class="pipe-arrow" id="arr2">──▶</div>
@@ -960,10 +978,10 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <div class="state-strip">
       <div class="stat-mini"><div class="k">Lasna evaluatedLogs</div><div class="val">${s.reactiveEvaluatedLogs ?? '—'}</div><div class="sub">FlashSentinelReactive</div></div>
       <div class="stat-mini"><div class="k">Omni Callbacks Fired</div><div class="val">${s.reactiveCallbacksRequested ?? '—'}</div><div class="sub">requestCallbackV_1_0</div></div>
-      <div class="stat-mini"><div class="k">Benign Ignored (0 FP)</div><div class="val">${s.reactiveBenignIgnored ?? '—'}</div><div class="sub">Allowlist filter</div></div>
+      <div class="stat-mini"><div class="k">Allowlisted Upgrades Ignored</div><div class="val">${s.reactiveBenignIgnored ?? '—'}</div><div class="sub">Allowlist filter</div></div>
       <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base (${baseMitigated ?? '—'}) + Eth (${ethereumMitigated ?? '—'})</div></div>
       <div class="stat-mini"><div class="k">Vault Circuit-Breaker</div><div class="val" style="color:${s.vaultCurrentlyFrozen ? '#ff4d6d' : '#00f5d4'}">${s.vaultCurrentlyFrozen === null ? '—' : s.vaultCurrentlyFrozen ? 'FROZEN' : 'ACTIVE'}</div><div class="sub">L2 &amp; L1 Protected</div></div>
-      <div class="stat-mini"><div class="k">L1 SafeHarbor Rescued</div><div class="val">${telemetry.ethSepolia.l1SafeHarborRescuedWei ? (Number(telemetry.ethSepolia.l1SafeHarborRescuedWei) / 1e18).toFixed(4) + ' ETH' : '—'}</div><div class="sub">Base + Eth SafeHarbor</div></div>
+      <div class="stat-mini"><div class="k">L1 SafeHarbor Balance</div><div class="val">${telemetry.ethSepolia.l1SafeHarborBalanceWei ? (Number(telemetry.ethSepolia.l1SafeHarborBalanceWei) / 1e18).toFixed(4) + ' ETH' : '—'}</div><div class="sub">Ethereum Sepolia</div></div>
     </div>
   </div>
 
@@ -1009,7 +1027,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
   <!-- LIVE EVM STORAGE INCIDENT LEDGER -->
   <div class="section card">
     <h2>
-      <span>Live On-Chain Storage Ledger (<code>FlashSentinelShield.getIncident()</code> — Base Sepolia + Eth Sepolia)</span>
+      <span>Live On-Chain Storage Ledger (<code>getIncident()</code> on Base, Ethereum Cross-Chain, and Dynamic Vault Shields)</span>
       <button id="reloadIncidentsBtn" class="secondary">Reload EVM Storage</button>
     </h2>
     <div class="table-wrap">
@@ -1089,19 +1107,24 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
     <pre id="out">Click "Inspect Proxy Slots Live" to query real EIP-1967 / Beacon / OZ Legacy storage slots...</pre>
   </div>
 
-  <!-- 5-LINE DROP-IN SOLIDITY SDK -->
+  <!-- DROP-IN SOLIDITY SDK -->
   <div class="section card">
     <h2>
-      <span>5-Line Drop-In Protocol Integration (<code>IFlashSentinelGuard.sol</code>)</span>
+      <span>Solidity Vault Integration (<code>IFlashSentinelGuard.sol</code>)</span>
       <span class="badge ok">Zero Off-Chain Infra · Self-Expanding Registry</span>
     </h2>
-    <p style="color:var(--muted);font-size:13px">Any EVM vault inherits <code>FlashSentinelProtected</code> and calls <code>Registry.enrollVault()</code> once. Reactive Lasna automatically calls <code>SYSTEM.subscribe()</code> inside <code>react()</code> with zero admin transactions.</p>
+    <p style="color:var(--muted);font-size:13px">On supported testnets, the vault owner calls <code>Registry.enrollVault()</code>. Reactive Lasna watches registration events and subscribes to supported vault events.</p>
     <pre style="margin-top:8px;color:#7efce8">// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 import {FlashSentinelProtected} from "./contracts/interfaces/IFlashSentinelGuard.sol";
 
 contract MyDeFiVault is FlashSentinelProtected {
-    constructor(address shield, address safeHarbor) FlashSentinelProtected(shield, safeHarbor) {}
+    address public immutable owner;
+
+    constructor(address shield, address safeHarbor) FlashSentinelProtected(shield, safeHarbor) {
+        owner = msg.sender;
+    }
+
     function deposit() external payable whenNotSentinelFrozen {}
 }</pre>
   </div>
@@ -1279,7 +1302,7 @@ document.getElementById('verifyProofsBtn').addEventListener('click', async ({ cu
 
 async function loadEvmIncidents() {
   const tb = document.getElementById('evmIncidentsBody');
-  tb.innerHTML = '<tr><td colspan="6" style="color:#94a3b8">Reading FlashSentinelShield storage slots from Base Sepolia &amp; Ethereum Sepolia...</td></tr>';
+  tb.innerHTML = '<tr><td colspan="6" style="color:#94a3b8">Reading incident storage from the Base, Ethereum Cross-Chain, and Dynamic Vault Shields…</td></tr>';
   try {
     const response = await fetch('/api/incidents');
     const d = await response.json();
@@ -1296,10 +1319,14 @@ async function loadEvmIncidents() {
         '<td><code>' + inc.incidentId.slice(0, 14) + '…</code> · <code>' + inc.evidenceHash.slice(0, 12) + '…</code></td>' +
       '</tr>'
     ).join('');
-    if (d.ethereumSepoliaError) {
+    for (const [shieldLabel, error] of [
+      ['Ethereum Sepolia Cross-Chain Shield', d.ethereumSepoliaError],
+      ['Ethereum Sepolia Dynamic Vault Shield', d.ethereumSepoliaDynamicError],
+    ]) {
+      if (!error) continue;
       const status = tb.insertRow().insertCell();
       status.colSpan = 6;
-      status.textContent = 'Ethereum Sepolia incident RPC error: ' + d.ethereumSepoliaError;
+      status.textContent = shieldLabel + ' incident RPC error: ' + error;
     }
   } catch (e) {
     tb.innerHTML = '<tr><td colspan="6"></td></tr>';
