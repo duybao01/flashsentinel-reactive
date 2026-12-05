@@ -23,7 +23,7 @@
 | **1. Execution (`Does it run?`)** | **11/11 live deployed contracts** (**8/8 Base Sepolia + Ethereum Sepolia contracts Sourcify `exact_match` Verified ✓**) + **19/19 confirmed live on-chain TX receipts** across **3 real blockchains** (**Base Sepolia `84532`**, **Reactive Lasna Omni `5318007`**, and **Ethereum Sepolia `11155111`**). Independently verify in 1 command via `npm run verify:live` or 1 click at `/api/verify-proofs`. |
 | **2. Integration (`Is Reactivity core?`)** | **Proven live on-chain Dynamic Runtime `SYSTEM.subscribe()` inside `react()`!** After `DynamicReactive` was already deployed, a brand-new **Vault #2** was deployed & enrolled on Ethereum Sepolia → Lasna emitted `PolicySyncedAndSubscribed` (`0x650c41...acdc`) with **ZERO admin TXs on Lasna** → Vault #2 was attacked & autonomously frozen/evacuated **2 blocks later** (`0xcea5ba...13c4`). Plus **TRUE Base L2 → Eth L1 Cross-Chain Evacuation** (`9.36s` finality). |
 | **3. Usefulness (`Real DeFi problem?`)** | Stops catastrophic EIP-1967 Proxy Takeovers, ProxyAdmin Hijacks, and Rapid TVL Drains in **`1.0s` (`5` Base blocks)** on L2 **AND** autonomously freezes L1 Companion Treasuries. Ships a **5-line Drop-In Solidity SDK** (`contracts/interfaces/IFlashSentinelGuard.sol`) + **Live Base Mainnet Top-8 DeFi Proxy Risk Matrix** (USDC, cbBTC, Aave v3, Compound v3, cbETH, wstETH, Moonwell, Morpho Blue) + interactive **"Every Second Counts" Loss Simulator**. |
-| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain Omni VM + **`forge test -vvv --gas-report` 7/7 Foundry tests including Gas/Fund Isolation Fuzz Invariant + 256 fuzz runs** in GitHub Actions CI), strictly `block.timestamp` timers, and interactive 3-hop animated packet trace console with 1-click Judge Proof JSON export. |
+| **4. Craft (`Code, tests & UX`)** | Solidity `0.8.29`, dual test suites (`npm test` Node dual-chain Omni VM + **`forge test -vvv --gas-report` 10/10 Foundry tests including Gas/Fund Isolation Fuzz Invariant + 256 fuzz runs** in GitHub Actions CI), strictly `block.timestamp` timers, and interactive 3-hop animated packet trace console with 1-click Judge Proof JSON export. |
 
 ---
 
@@ -83,6 +83,6 @@ Full machine-readable deployment proof: [`deployments/live-proof.json`](deployme
 ```bash
 npm install
 npm test                  # Compiles Solidity 0.8.29 + runs Node dual-chain Omni EVM test suite
-forge test -vvv --gas-report  # Runs 7/7 Foundry Solidity tests (Cross-Chain + Gas Isolation Fuzz)
+forge test -vvv --gas-report  # Runs 10/10 Foundry Solidity tests (Cross-Chain + Gas Isolation Fuzz)
 npm run verify:live       # Verifies 11/11 deployed contracts + 19/19 live 3-hop receipts across 3 chains!
 ```

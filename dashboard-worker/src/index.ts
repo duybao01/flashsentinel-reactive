@@ -1,4 +1,6 @@
-export interface Env {}
+export interface Env {
+  BASE_MAINNET_RPC?: string;
+}
 
 const BASE_SEPOLIA_RPCS = [
   'https://base-sepolia-rpc.publicnode.com',
@@ -10,6 +12,17 @@ const BASE_MAINNET_RPCS = [
   'https://mainnet.base.org',
   'https://base.gateway.tenderly.co',
 ];
+const BASE_RADAR_RPCS = [
+  ...BASE_MAINNET_RPCS,
+  'https://base-mainnet.public.blastapi.io',
+  'https://rpc.nodeflare.app/base/public',
+  'https://base-pokt.nodies.app',
+  'https://base.rpc.thirdweb.com',
+  'https://base.api.pocket.network',
+];
+const RADAR_CACHE_SECONDS = 60;
+const RADAR_RPC_TIMEOUT_MS = 1400;
+const RADAR_SCAN_TIMEOUT_MS = 3800;
 const ETH_SEPOLIA_RPCS = [
   'https://sepolia.gateway.tenderly.co',
   'https://ethereum-sepolia.publicnode.com',
@@ -205,7 +218,11 @@ async function rpcCall(urlOrList: string | string[], method: string, params: unk
   throw lastErr || new Error('All RPC endpoints failed');
 }
 
-async function rpcBatch(urlOrList: string | string[], calls: Array<{ method: string; params: unknown[] }>): Promise<any[]> {
+async function rpcBatch(
+  urlOrList: string | string[],
+  calls: Array<{ method: string; params: unknown[] }>,
+  timeoutMs = 7000,
+): Promise<any[]> {
   if (calls.length === 0) return [];
   const urls = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
   const payload = calls.map((c, i) => ({ jsonrpc: '2.0', id: i + 1, method: c.method, params: c.params }));
@@ -216,9 +233,12 @@ async function rpcBatch(urlOrList: string | string[], calls: Array<{ method: str
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`RPC batch HTTP ${res.status}`);
+      if (!res.ok) {
+        await res.body?.cancel();
+        throw new Error(`RPC batch HTTP ${res.status}`);
+      }
       const arr: any = await res.json();
       if (!Array.isArray(arr)) throw new Error('Invalid batch response');
       const results = new Map(arr.map((item) => [item.id, item]));
@@ -365,8 +385,10 @@ function parseRadarTarget(
   target: (typeof BASE_MAINNET_DEFI_TARGETS)[number],
   [code, impl1967, admin1967, implOz, adminOz]: any[]
 ) {
-  if (!/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
-      ![impl1967, admin1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
+  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
+      ![impl1967, admin1967, implOz, adminOz].every(
+        (slot) => typeof slot === 'string' && /^0x[0-9a-f]{64}$/i.test(slot),
+      )) {
     throw new Error('Missing contract bytecode or proxy storage');
   }
   const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
@@ -383,46 +405,57 @@ function parseRadarTarget(
   };
 }
 
-async function scanBaseMainnetRadar() {
+async function scanBaseMainnetRadar(configuredRpc?: string) {
   const slots = [EIP1967_IMPL_SLOT, EIP1967_ADMIN_SLOT, OZ_LEGACY_IMPL_SLOT, OZ_LEGACY_ADMIN_SLOT];
-  const allCalls = BASE_MAINNET_DEFI_TARGETS.flatMap((target) => [
-    { method: 'eth_getCode', params: [target.address, 'latest'] },
-    ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
-  ]);
+  const preferredRpc = configuredRpc?.trim();
+  const publicRpcs = BASE_RADAR_RPCS.filter((rpc) => rpc !== preferredRpc);
+  const offset = Math.floor(Math.random() * publicRpcs.length);
+  const deadline = Date.now() + RADAR_SCAN_TIMEOUT_MS;
+  const rateLimited = new Set<string>();
+  // Reserve two of the Workers Free plan's 50 subrequests for the cache.
+  let rpcRequestsRemaining = 48;
 
-  let protocols: any[] | null = null;
-  let rpcBatchSize = allCalls.length;
-  try {
-    const res = await rpcBatch(['https://base-rpc.publicnode.com'], allCalls);
-    protocols = BASE_MAINNET_DEFI_TARGETS.map((target, i) => parseRadarTarget(target, res.slice(i * 5, i * 5 + 5)));
-  } catch {
-    rpcBatchSize = 5;
-    protocols = [];
-    for (const target of BASE_MAINNET_DEFI_TARGETS) {
+  const protocols = await Promise.all(BASE_MAINNET_DEFI_TARGETS.map(async (target, index) => {
+    const calls = [
+      { method: 'eth_getCode', params: [target.address, 'latest'] },
+      ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
+    ];
+    const firstRpc = (offset + index) % publicRpcs.length;
+    const rpcs = [...publicRpcs.slice(firstRpc), ...publicRpcs.slice(0, firstRpc)];
+    if (preferredRpc) rpcs.unshift(preferredRpc);
+
+    let rpcError = 'Radar RPC deadline exceeded';
+    for (const rpc of rpcs) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0 || rpcRequestsRemaining === 0) break;
+      if (rateLimited.has(rpc)) continue;
       try {
-        const res = await rpcBatch(BASE_MAINNET_RPCS, [
-          { method: 'eth_getCode', params: [target.address, 'latest'] },
-          ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
-        ]);
-        protocols.push(parseRadarTarget(target, res));
+        rpcRequestsRemaining -= 1;
+        const results = await rpcBatch(rpc, calls, Math.min(RADAR_RPC_TIMEOUT_MS, remainingMs));
+        return parseRadarTarget(target, results);
       } catch (error) {
-        protocols.push({
-          ...target,
-          bytecodeBytes: null,
-          upgradeable: null,
-          proxyStandard: 'Unverified',
-          implementation: null,
-          proxyAdmin: null,
-          takeoverRiskScore: null,
-          recommendedShield: null,
-          rpcError: error instanceof Error ? error.message : String(error),
-        });
+        const message = error instanceof Error ? error.message : 'RPC batch failed';
+        if (message === 'RPC batch HTTP 429') rateLimited.add(rpc);
+        rpcError = rpc === preferredRpc ? 'Configured Base RPC failed' : message;
       }
     }
-  }
+
+    return {
+      ...target,
+      bytecodeBytes: null,
+      upgradeable: null,
+      proxyStandard: 'Unverified',
+      implementation: null,
+      proxyAdmin: null,
+      takeoverRiskScore: null,
+      recommendedShield: null,
+      rpcError,
+    };
+  }));
+
   return {
     network: 'Base Mainnet (8453)',
-    rpcBatchSize,
+    rpcBatchSize: 1 + slots.length,
     upgradeableCount: protocols.filter((p) => p.upgradeable).length,
     checkedAt: new Date().toISOString(),
     protocols,
@@ -1252,7 +1285,7 @@ document.getElementById('enrollBtn').addEventListener('click', async () => {
 }
 
 export default {
-  async fetch(request: Request, _env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -1275,9 +1308,35 @@ export default {
     }
     if (url.pathname === '/api/mainnet-radar') {
       try {
-        return new Response(JSON.stringify(await scanBaseMainnetRadar(), null, 2), { headers: cors });
+        const cache = caches.default;
+        const cacheKey = request.method === 'GET' ? url.origin + url.pathname : null;
+        if (cacheKey) {
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            const response = new Response(cached.body, cached);
+            response.headers.set('X-Radar-Cache', 'HIT');
+            return response;
+          }
+        }
+
+        const radar = await scanBaseMainnetRadar(env.BASE_MAINNET_RPC);
+        const complete = radar.protocols.length === BASE_MAINNET_DEFI_TARGETS.length &&
+          radar.protocols.every((protocol) => !('rpcError' in protocol));
+        const cacheable = cacheKey !== null && complete;
+        const response = new Response(JSON.stringify(radar, null, 2), {
+          headers: {
+            ...cors,
+            'Cache-Control': cacheable ? `public, max-age=${RADAR_CACHE_SECONDS}` : 'no-store',
+            'X-Radar-Cache': cacheable ? 'MISS' : 'BYPASS',
+          },
+        });
+        if (cacheKey && complete) ctx.waitUntil(cache.put(cacheKey, response.clone()));
+        return response;
       } catch (err) {
-        return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
+        return new Response(JSON.stringify({ error: String(err) }), {
+          status: 500,
+          headers: { ...cors, 'Cache-Control': 'no-store' },
+        });
       }
     }
     if (url.pathname === '/api/inspect') {
