@@ -1,26 +1,59 @@
 # FlashSentinel
 
-FlashSentinel uses Reactive Omni to subscribe to vault events on enrollment and route authenticated freeze-and-sweep callbacks across testnets. [Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo](https://youtu.be/9ST2IjDw1gQ) · [Download 1080p demo](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4)
+Reactive Omni (`0x8888...8888`) circuit-breaker that dynamically subscribes to newly enrolled vaults inside `react()` via `SYSTEM.subscribe()` and routes authenticated freeze-and-sweep callbacks across testnets.
 
-## Live testnet proof
+[Live console](https://flashsentinel.tranduybaocloud2026.workers.dev/) · [Demo video](https://youtu.be/9ST2IjDw1gQ) · [1080p MP4 release](https://github.com/duybao01/flashsentinel-reactive/releases/download/v1.0.0/FlashSentinel_Demo_1080p.mp4) · [Full proof ledger](docs/live-proof.md)
 
-| Observed run | Receipt trail | Result |
+![FlashSentinel 3-Network Reactive Omni Architecture](docs/architecture-proof.png)
+
+## Live Testnet Proof
+
+| Route / Scenario | Receipt Trail | Measured Result |
 |---|---|---|
-| Base Sepolia → Lasna → Ethereum Sepolia | [Origin](https://base-sepolia.blockscout.com/tx/0x359ab66eead2168e40c140176f1ae4f39f19d510670aadc3592663c1453588f3) → [Classification](https://lasna.reactscan.net/tx/0x3321189cc9f8b1989ac6217aebdb36c29a3212f96319823b8389f29910eb99e5) → [Callback](https://eth-sepolia.blockscout.com/tx/0xffa2a0be46e695e38817740265d2ff1f040b6be2bd52f76996a699453b6a3af7) | **10 s**, **0.0005 ETH** swept |
-| Vault #2 enrolled after deployment | [Enroll](https://eth-sepolia.blockscout.com/tx/0x64d3e3a1793b6eed17b41344335e4c23da7f79134f4f2267b715e1e904f30911) → [Subscribe](https://lasna.reactscan.net/tx/0x8f1c12f6543bcbbd21c50ca80337b4ed57205f0c21c873bf5029ff74aae9f492) → [Trigger](https://eth-sepolia.blockscout.com/tx/0x138f6308557ac0ad6e574900499acc75ee4893980098c8ade77566a5d8e333b9) → [Classification](https://lasna.reactscan.net/tx/0x0517edfb60d02907586121b4f6dfaaac2d7a48e2e4e80e23ab5df49091b0c913) → [Callback](https://eth-sepolia.blockscout.com/tx/0x4fea70d242cdf5f8764200c560dd7bbdf320395e2a9170af1c838739c811a2a5) | **12 s** from trigger, **0.0003 ETH** swept |
+| **Base L2 → Lasna → Ethereum L1** | [Origin](https://base-sepolia.blockscout.com/tx/0x359ab66eead2168e40c140176f1ae4f39f19d510670aadc3592663c1453588f3) → [Lasna](https://lasna.reactscan.net/tx/0x3321189cc9f8b1989ac6217aebdb36c29a3212f96319823b8389f29910eb99e5) → [Callback](https://eth-sepolia.blockscout.com/tx/0xffa2a0be46e695e38817740265d2ff1f040b6be2bd52f76996a699453b6a3af7) | **10 s** Origin→Cb · **0.0005 ETH** swept |
+| **Vault #2 Dynamic `SYSTEM.subscribe()`** | [Enroll](https://eth-sepolia.blockscout.com/tx/0x64d3e3a1793b6eed17b41344335e4c23da7f79134f4f2267b715e1e904f30911) → [Sub](https://lasna.reactscan.net/tx/0x8f1c12f6543bcbbd21c50ca80337b4ed57205f0c21c873bf5029ff74aae9f492) → [Trigger](https://eth-sepolia.blockscout.com/tx/0x138f6308557ac0ad6e574900499acc75ee4893980098c8ade77566a5d8e333b9) → [Lasna](https://lasna.reactscan.net/tx/0x0517edfb60d02907586121b4f6dfaaac2d7a48e2e4e80e23ab5df49091b0c913) → [Callback](https://eth-sepolia.blockscout.com/tx/0x4fea70d242cdf5f8764200c560dd7bbdf320395e2a9170af1c838739c811a2a5) | **12 s** (1 L1 blk) · **0.0003 ETH** · 0 Lasna admin TXs |
+| **Base L2 Upgrade Signal** | [Origin](https://base-sepolia.blockscout.com/tx/0x672f66a726b78ba9c55876c0ac4d954e78448ce1ef60f3dab1d29c384a135ce4) → [Lasna](https://lasna.reactscan.net/tx/0xbdddc717b94656b73533071f74e10940d496990d35ef1c6db1d68c0bad6e22f8) → [Callback](https://base-sepolia.blockscout.com/tx/0xa3511abaa0112c4e295689b2435e7194f71d9e75684c91f97e586b4cee993e00) | **1 s** (7 blks) · **0.0005 ETH** swept |
+| **Base L2 Admin & Drain Signals** | [Admin](https://base-sepolia.blockscout.com/tx/0x6f53d31027b2c255848b06c4f6be6b295d6fd0c1a897c9a3fd37f6588a43ce78) / [Drain](https://base-sepolia.blockscout.com/tx/0xeda5a6aff150b9547a7161459841d0bcea7fd4fdc7dc4498ecc622f6a6fc2532) → [Callbacks](docs/live-proof.md#scenario-receipts) | **2 s** (8 blks) / **1 s** (7 blks) · **0.0003 ETH** each |
+| **Allowlisted Upgrade (Negative Test)** | [Origin](https://base-sepolia.blockscout.com/tx/0xfddaff6683d1484117206d103d11508cfd847e7537a384c7bb90f61826137bcf) → [Lasna](https://lasna.reactscan.net/tx/0xdc1c9c7fe4af46c1ea611bdd6bacb34bd47747b382148eab70382a0842e69a5b) | **0 callbacks** (`BenignUpgradeIgnored`) |
 
-## Verify with zero keys
+`11/11` deployed contracts · `19/19` verified scenario receipts · `8/8` Base & Ethereum contracts Sourcify `exact_match` (3 Lasna contracts live on Reactscan; Sourcify returns HTTP 404 for chain `5318007`) · `3/3` Shields hardened to `cooldownSeconds = 5`.
 
-From a checkout with Node.js 24, run `npm ci && npm run verify:live`. It checks bytecode at 11 deployed addresses, 19 scenario receipts and three Shield cooldowns. [Browser receipt status](https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs) · [Full proof ledger](docs/live-proof.md)
+## 1-Command Zero-Key Verification
 
-## How Reactive Omni routes the callback
+```bash
+npm ci && npm run verify:live
+```
 
-`VaultEnrolled` → Lasna `react()` calls `SYSTEM.subscribe()` → a later subscribed threat event triggers `SYSTEM.requestCallbackV_1_0()` → the destination Shield authenticates the callback and freezes the integrated vault while sweeping ETH to SafeHarbor. [Architecture diagram](docs/architecture-proof.png)
+Checks live RPC bytecode at all 11 addresses, decodes all 19 scenario receipts (incident IDs, evacuated wei, `3x SYSTEM.subscribe()`, block-timestamp deltas), and verifies `CooldownUpdated(0, 5)` plus live `cooldownSeconds() == 5` on all 3 Shields. Browser endpoint: [`/api/verify-proofs`](https://flashsentinel.tranduybaocloud2026.workers.dev/api/verify-proofs).
 
-## Testnet scope
+## Reactive Omni Architecture
 
-The timings are receipt block-timestamp samples. One allowlisted upgrade produced zero callbacks. The drain demo uses an owner-triggered signal, and asynchronous mitigation cannot prevent an atomic same-transaction drain. The cross-chain sample was 10 s from Base origin to Ethereum callback. The Shield recorded 11 s from Lasna to callback.
+| Contract | Network | Role & Reactive Primitive |
+|---|---|---|
+| [`FlashSentinelReactive.sol`](contracts/FlashSentinelReactive.sol) | Reactive Lasna (`5318007`) | Inherits `AbstractReactive` (`onlySystem`); dynamically calls `SYSTEM.subscribe()` inside `react()` on `VaultEnrolled`, filters allowlisted upgrades, emits `SYSTEM.requestCallbackV_1_0()`. |
+| [`FlashSentinelShield.sol`](contracts/FlashSentinelShield.sol) | Base & Eth Sepolia | Inherits `AbstractCallback` (`onlyServiceProvider` + `onlyCallbackSender`); enforces replay & `block.timestamp` cooldowns, calls `emergencyFreezeAndEvacuate()`. |
+| [`FlashSentinelRegistry.sol`](contracts/FlashSentinelRegistry.sol) | Base & Eth Sepolia | Consent-gated vault enrollment (`msg.sender == vault` or `vault.owner()`) storing `safeHarbor`, allowlist, and `maxDrainBps`. |
+| [`MonitoredDeFiVault.sol`](contracts/MonitoredDeFiVault.sol) | Base & Eth Sepolia | EIP-1967 storage/event testnet harness with `onlyShield` freeze-and-sweep circuit-breaker. |
+| [`IFlashSentinelGuard.sol`](contracts/interfaces/IFlashSentinelGuard.sol) | Any EVM | Minimal interface + `FlashSentinelProtected` mixin (`onlySentinelShield`, `whenNotSentinelFrozen`). |
 
-## Develop and integrate
+## Local Tests & Repository Layout
 
-Use `npm test` for the Node suite and `forge test` for the Foundry suite. [Integration guide](docs/integration.md) · [Deployment manifest](deployments/live-proof.json) · [Demo script](docs/demo-script.md) · [Project license](LICENSE)
+```bash
+npm test      # Solidity 0.8.29 compile + 14 Node EVM & Worker logic tests
+forge test    # 20 Foundry Solidity unit + fuzz tests (in CI)
+```
+
+- `contracts/` — 4 deployed contracts + `interfaces/IFlashSentinelGuard.sol` (`lib/reactive-lib-omni/` vendored)
+- `scripts/` — `compile.mjs`, `verify-live.mjs`, `sourcify.mjs`, and `scripts/deploy/` provisioning scripts
+- `dashboard-worker/` — Cloudflare Worker verification console (`src/index.ts`, `rpc.ts`, `render.ts`, `logic.mts`, `proof.ts`)
+- `deployments/` — single-source manifest [`live-proof.json`](deployments/live-proof.json)
+- `test/` — Node EVM/Worker tests (`*.test.mjs`) and Foundry suite (`FlashSentinel.t.sol`)
+- `docs/` — [`live-proof.md`](docs/live-proof.md), [`integration.md`](docs/integration.md), [`architecture-proof.png`](docs/architecture-proof.png)
+
+## Scope & Known Limits
+
+- **Testnet harness:** `MonitoredDeFiVault` writes EIP-1967 slots and emits `Upgraded`/`AdminChanged` without `delegatecall` proxy forwarding; `triggerRapidDrain` emits an owner-triggered signal without draining ETH.
+- **Timing & incident counts:** Timings are receipt block-timestamp samples. Base (`1796480486`) vs Lasna (`1796480485`) had a 1 s clock skew on the cross-chain run (`10 s` Origin→Callback vs `11 s` Shield Lasna→Callback). The Base Shield records 4 incidents because the cross-chain Base origin trigger also matched the Base L2 sentinel (`0 wei` swept on already-frozen vault).
+- **Async boundary:** Asynchronous cross-chain callbacks cannot halt atomic single-transaction drains.
+
+[Integration guide](docs/integration.md) · [MIT License](LICENSE)

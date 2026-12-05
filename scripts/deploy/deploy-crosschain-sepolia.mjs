@@ -1,40 +1,32 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
-import { compileAll } from './compile.mjs';
-import { verifySourcifyV2 } from './sourcify.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, '..');
-
-function loadEnv() {
-  const envPath = path.join(ROOT, '.env');
-  if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+)\s*$/);
-      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
-    }
-  }
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { compileAll } from '../compile.mjs';
+import { verifySourcifyV2 } from '../sourcify.mjs';
+import {
+  DEFAULT_COOLDOWN_SECONDS,
+  hardenShieldCooldown,
+  loadEnv,
+  mergeAndWriteProof,
+  readProof,
+  requirePrivateKey,
+  sleep,
+} from './env.mjs';
 
 async function main() {
   loadEnv();
-  const pk = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!pk) throw new Error('Missing DEPLOYER_PRIVATE_KEY in .env');
+  const pk = requirePrivateKey();
 
-  const baseRpc = 'https://base-sepolia-rpc.publicnode.com';
-  const ethRpc = 'https://ethereum-sepolia-rpc.publicnode.com';
-  const lasnaRpc = 'https://lasna-rpc.rnk.dev/';
+  const baseRpc = process.env.BASE_SEPOLIA_RPC || 'https://base-sepolia-rpc.publicnode.com';
+  const ethRpc = process.env.ETH_SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com';
+  const lasnaRpc = process.env.REACTIVE_LASNA_RPC || 'https://lasna-rpc.rnk.dev/';
   const ETH_SEPOLIA_OMNI_CALLBACK_PROXY = '0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4';
 
-  const proofPath = path.join(ROOT, 'deployments', 'live-proof.json');
-  const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
-  const baseVaultAddr = proof.contracts.MonitoredDeFiVault;
-  const baseRegistryAddr = proof.contracts.FlashSentinelRegistry;
+  const proof = readProof();
+  const baseVaultAddr = proof.contracts?.MonitoredDeFiVault;
+  const baseRegistryAddr = proof.contracts?.FlashSentinelRegistry;
   const safeHarbor = proof.safeHarbor;
+  if (!baseVaultAddr || !baseRegistryAddr || !safeHarbor) {
+    throw new Error('Run `npm run deploy:live` first to populate Base Sepolia contracts in deployments/live-proof.json.');
+  }
 
   const compiled = compileAll();
   const baseProvider = new ethers.JsonRpcProvider(baseRpc);
@@ -53,26 +45,20 @@ async function main() {
   const allowlistedV2 = '0x0000000000000000000000000000000000002002';
   const maliciousCrossImpl = '0x000000000000000000000000000000000000BEEF';
 
-  // 1. Deploy L1 Treasury MonitoredDeFiVault on Ethereum Sepolia (11155111) with 0.0005 ETH
-  console.log('\n[1/7] Deploying L1 Companion MonitoredDeFiVault on Ethereum Sepolia (11155111)...');
+  console.log('\n[1/8] Deploying L1 Companion MonitoredDeFiVault on Ethereum Sepolia (11155111)...');
   const VaultFactory = new ethers.ContractFactory(compiled.MonitoredDeFiVault.abi, compiled.MonitoredDeFiVault.bytecode, ethWallet);
   const ethVault = await VaultFactory.deploy(implV1, ethWallet.address, { value: ethers.parseEther('0.0005') });
   await ethVault.waitForDeployment();
   const ethVaultAddr = await ethVault.getAddress();
-  console.log('  Eth Sepolia Vault:', ethVaultAddr);
 
-  // 2. Deploy FlashSentinelRegistry on Ethereum Sepolia (11155111) & enroll ethVault
-  console.log('[2/7] Deploying FlashSentinelRegistry on Ethereum Sepolia (11155111)...');
+  console.log('[2/8] Deploying FlashSentinelRegistry on Ethereum Sepolia (11155111)...');
   const RegFactory = new ethers.ContractFactory(compiled.FlashSentinelRegistry.abi, compiled.FlashSentinelRegistry.bytecode, ethWallet);
   const ethReg = await RegFactory.deploy();
   await ethReg.waitForDeployment();
   const ethRegAddr = await ethReg.getAddress();
-  console.log('  Eth Sepolia Registry:', ethRegAddr);
   await (await ethReg.enrollVault(ethVaultAddr, safeHarbor, allowlistedV2, 2500)).wait();
-  console.log('  Enrolled L1 Treasury Vault in Sepolia Registry');
 
-  // 3. Deploy Cross-Chain FlashSentinelReactive on Lasna (5318007): Origin 84532 -> Dest 11155111
-  console.log('[3/7] Deploying Cross-Chain FlashSentinelReactive (84532 -> 11155111) on Lasna...');
+  console.log('[3/8] Deploying Cross-Chain FlashSentinelReactive (84532 -> 11155111) on Lasna...');
   const ReactFactory = new ethers.ContractFactory(compiled.FlashSentinelReactive.abi, compiled.FlashSentinelReactive.bytecode, lasnaWallet);
   const xReactive = await ReactFactory.deploy(
     84532,
@@ -86,10 +72,8 @@ async function main() {
   );
   await xReactive.waitForDeployment();
   const xReactiveAddr = await xReactive.getAddress();
-  console.log('  Lasna Cross-Chain Reactive:', xReactiveAddr);
 
-  // 4. Deploy FlashSentinelShield on Ethereum Sepolia (11155111) with official 2026 Omni Callback Proxy
-  console.log('[4/7] Deploying FlashSentinelShield on Ethereum Sepolia (11155111) with 0.012 ETH gas reserve...');
+  console.log('[4/8] Deploying FlashSentinelShield on Ethereum Sepolia (11155111)...');
   const ShieldFactory = new ethers.ContractFactory(compiled.FlashSentinelShield.abi, compiled.FlashSentinelShield.bytecode, ethWallet);
   const ethShield = await ShieldFactory.deploy(
     ETH_SEPOLIA_OMNI_CALLBACK_PROXY,
@@ -100,58 +84,43 @@ async function main() {
   );
   await ethShield.waitForDeployment();
   const ethShieldAddr = await ethShield.getAddress();
-  console.log('  Eth Sepolia Shield:', ethShieldAddr);
 
-  // 5. Wire Shield -> Vault on Sepolia, and Shield + CrossChainRoute on Lasna
-  console.log('[5/7] Wiring Cross-Chain Route (Base Vault -> Eth Sepolia L1 Treasury)...');
+  console.log('[5/8] Wiring Cross-Chain Route (Base Vault -> Eth Sepolia L1 Treasury)...');
   await (await ethVault.setSentinelShield(ethShieldAddr)).wait();
   await (await xReactive.setShieldAddress(ethShieldAddr)).wait();
   await (await xReactive.setCrossChainTargetVault(baseVaultAddr, ethVaultAddr)).wait();
-  console.log('  Wired! Waiting 4s for Lasna subscriptions to settle...');
   await sleep(4000);
 
-  // 6. Trigger LIVE Attack on Base Sepolia (84532) -> Watch Lasna (5318007) -> Freeze & Evacuate Eth Sepolia (11155111)!
-  console.log('[6/7] Triggering Malicious EIP-1967 Upgrade on Base Sepolia (84532) Origin Vault...');
+  console.log('[6/8] Triggering Malicious EIP-1967 Upgrade on Base Sepolia (84532) Origin Vault...');
   const baseVault = new ethers.Contract(baseVaultAddr, compiled.MonitoredDeFiVault.abi, baseWallet);
-  const originTx = await baseVault.upgradeTo(maliciousCrossImpl, {
-    gasLimit: 80_000n,
-    maxFeePerGas: 12_000_000n,
-    maxPriorityFeePerGas: 2_000_000n,
-  });
+  const originTx = await baseVault.upgradeTo(maliciousCrossImpl);
   const originRec = await originTx.wait();
   const originIncludedMs = Date.now();
   const originBlock = await baseProvider.getBlock(originRec.blockNumber);
-  console.log(`  Base Sepolia Origin TX confirmed: ${originRec.hash} (block #${originRec.blockNumber})`);
 
-  // Poll Lasna reactive event
   let reactiveTxHash = null;
   let reactiveBlockNumber = null;
   const lasnaDeadline = Date.now() + 60_000;
   while (Date.now() < lasnaDeadline) {
-    const cbs = Number(await xReactive.callbacksRequested());
-    if (cbs > 0) {
+    if (Number(await xReactive.callbacksRequested()) > 0) {
       const latest = await lasnaProvider.getBlockNumber();
       const logs = await xReactive.queryFilter(xReactive.filters.ThreatClassified(), Math.max(0, latest - 800), latest);
       if (logs.length > 0) {
         reactiveTxHash = logs[logs.length - 1].transactionHash;
         reactiveBlockNumber = logs[logs.length - 1].blockNumber;
-        console.log(`  Lasna Cross-Chain Reactive TX: ${reactiveTxHash} (block #${reactiveBlockNumber})`);
         break;
       }
     }
     await sleep(1500);
   }
 
-  // Poll Ethereum Sepolia Shield evacuation callback (L1 block time ~12s -> allow 120s)
-  console.log('  Waiting for Reactive Omni Callback to land on Ethereum Sepolia (11155111)...');
   let cbTxHash = null;
   let cbBlockNumber = null;
   let onChainRec = null;
   let wallMs = null;
   const ethDeadline = Date.now() + 150_000;
   while (Date.now() < ethDeadline) {
-    const cnt = Number(await ethShield.getIncidentCount());
-    if (cnt >= 1) {
+    if (Number(await ethShield.getIncidentCount()) >= 1) {
       wallMs = Date.now() - originIncludedMs;
       const rec = await ethShield.getIncident(0);
       const latest = await ethProvider.getBlockNumber();
@@ -168,50 +137,58 @@ async function main() {
         endToEndSeconds: Number(rec.callbackTimestamp) - Number(originBlock?.timestamp || rec.reactiveTimestamp),
         evacuatedWei: rec.evacuatedWei.toString(),
       };
-      console.log(`  ETHEREUM SEPOLIA CALLBACK EXECUTED! TX: ${cbTxHash} (block #${cbBlockNumber}, ${wallMs}ms wall, evacuated ${onChainRec.evacuatedWei} wei!)`);
       break;
     }
     await sleep(3000);
   }
 
-  // 7. Verify all 3 new Ethereum Sepolia contracts on Sourcify v2
-  console.log('[7/7] Verifying all 3 Ethereum Sepolia (11155111) contracts on Sourcify API v2...');
+  console.log(`[7/8] Hardening Ethereum Sepolia Shield cooldown to ${DEFAULT_COOLDOWN_SECONDS}s...`);
+  const ethereumShieldCooldown = await hardenShieldCooldown(ethShield, ethShieldAddr, 11155111, DEFAULT_COOLDOWN_SECONDS);
+
+  console.log('[8/8] Verifying Ethereum Sepolia (11155111) contracts on Sourcify API v2...');
   const v1 = await verifySourcifyV2(11155111, ethVaultAddr, 'contracts/MonitoredDeFiVault.sol', 'MonitoredDeFiVault', ethVault.deploymentTransaction().hash);
   const v2 = await verifySourcifyV2(11155111, ethRegAddr, 'contracts/FlashSentinelRegistry.sol', 'FlashSentinelRegistry', ethReg.deploymentTransaction().hash);
   const v3 = await verifySourcifyV2(11155111, ethShieldAddr, 'contracts/FlashSentinelShield.sol', 'FlashSentinelShield', ethShield.deploymentTransaction().hash);
 
-  proof.crossChainProof = {
-    deployedAt: new Date().toISOString(),
-    route: 'Base Sepolia (84532) -> Reactive Lasna Omni (5318007) -> Ethereum Sepolia (11155111)',
-    originChainId: 84532,
-    destinationChainId: 11155111,
-    ethSepoliaCallbackProxy: ETH_SEPOLIA_OMNI_CALLBACK_PROXY,
-    contracts: {
-      BaseOriginVault: baseVaultAddr,
-      LasnaCrossChainReactive: xReactiveAddr,
-      EthSepoliaRegistry: ethRegAddr,
-      EthSepoliaTreasuryVault: ethVaultAddr,
-      EthSepoliaShield: ethShieldAddr,
+  mergeAndWriteProof({
+    crossChainProof: {
+      deployedAt: new Date().toISOString(),
+      route: 'Base Sepolia (84532) -> Reactive Lasna Omni (5318007) -> Ethereum Sepolia (11155111)',
+      originChainId: 84532,
+      destinationChainId: 11155111,
+      ethSepoliaCallbackProxy: ETH_SEPOLIA_OMNI_CALLBACK_PROXY,
+      contracts: {
+        BaseOriginVault: baseVaultAddr,
+        LasnaCrossChainReactive: xReactiveAddr,
+        EthSepoliaRegistry: ethRegAddr,
+        EthSepoliaTreasuryVault: ethVaultAddr,
+        EthSepoliaShield: ethShieldAddr,
+      },
+      sourcifyVerified: { vault: v1, registry: v2, shield: v3 },
+      execution: {
+        id: 'cross-chain-base-to-sepolia',
+        label: 'Cross-Chain: Base Sepolia (84532) Upgrade Signal -> Eth Sepolia (11155111) L1 Treasury Evacuation',
+        originChain: 'Base Sepolia (84532)',
+        destinationChain: 'Ethereum Sepolia (11155111)',
+        originTxHash: originRec.hash,
+        originBlockNumber: originRec.blockNumber,
+        reactiveTxHash,
+        reactiveBlockNumber,
+        callbackTxHash: cbTxHash,
+        callbackBlockNumber: cbBlockNumber,
+        wallClockLatencyMs: wallMs,
+        ...(onChainRec || {}),
+        ethVaultFrozen: await ethVault.frozen(),
+        safeHarborSepoliaWei: (await ethProvider.getBalance(safeHarbor)).toString(),
+      },
     },
-    sourcifyVerified: { vault: v1, registry: v2, shield: v3 },
-    execution: {
-      id: 'cross-chain-base-to-sepolia',
-      label: 'TRUE Cross-Chain: Base Sepolia (84532) Proxy Exploit -> Eth Sepolia (11155111) L1 Treasury Evacuation',
-      originChain: 'Base Sepolia (84532)',
-      destinationChain: 'Ethereum Sepolia (11155111)',
-      originTxHash: originRec.hash,
-      originBlockNumber: originRec.blockNumber,
-      reactiveTxHash,
-      reactiveBlockNumber,
-      callbackTxHash: cbTxHash,
-      callbackBlockNumber: cbBlockNumber,
-      wallClockLatencyMs: wallMs,
-      ...(onChainRec || {}),
+    cooldownHardening: {
+      cooldownSeconds: DEFAULT_COOLDOWN_SECONDS,
+      transactions: { ethereumShield: ethereumShieldCooldown },
     },
-  };
+  });
 
-  fs.writeFileSync(proofPath, JSON.stringify(proof, null, 2), 'utf8');
-  console.log('\nSaved TRUE 3-NETWORK CROSS-CHAIN PROOF to deployments/live-proof.json!');
+  console.log('\nMerged 3-network cross-chain proof into deployments/live-proof.json.');
 }
 
 main().catch((err) => {

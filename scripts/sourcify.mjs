@@ -43,7 +43,7 @@ function requireExactMatch(chainId, address, contract) {
   }
 }
 
-export async function requireSourcifyExactMatch(chainId, address, contractIdentifier) {
+async function requireSourcifyExactMatch(chainId, address, contractIdentifier) {
   const contractUrl = API + '/contract/' + chainId + '/' + address + '?fields=compilation';
   const response = await fetch(contractUrl, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
   if (response.status !== 200) {

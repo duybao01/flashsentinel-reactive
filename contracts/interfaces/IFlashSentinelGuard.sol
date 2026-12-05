@@ -2,8 +2,7 @@
 pragma solidity ^0.8.29;
 
 /// @title IFlashSentinelGuard
-/// @notice Drop-in 5-line interface for any EVM DeFi protocol (Base, Ethereum, Unichain)
-///         to integrate autonomous Reactive Omni sub-second proxy & drain protection.
+/// @notice Minimal interface for EVM vaults integrating autonomous Reactive Omni freeze-and-sweep callbacks.
 interface IFlashSentinelGuard {
     event EmergencyFrozenAndEvacuated(
         bytes32 indexed incidentId,
@@ -23,8 +22,11 @@ interface IFlashSentinelGuard {
 }
 
 /// @title FlashSentinelProtected
-/// @notice Lightweight abstract mixin any DeFi Vault can inherit to opt into FlashSentinel
+/// @notice Abstract mixin any DeFi Vault can inherit to opt into FlashSentinel
 ///         autonomous evacuation via FlashSentinelRegistry + Reactive Lasna Omni.
+/// @dev By default, `lastThreatEventTimestamp` is written during `emergencyFreezeAndEvacuate`.
+///      Inheriting vaults that want on-chain origin-to-callback delta recording on Shield should
+///      update `lastThreatEventTimestamp` when emitting monitored origin threat events.
 abstract contract FlashSentinelProtected is IFlashSentinelGuard {
     address public override sentinelShield;
     bool public override frozen;
@@ -42,24 +44,15 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
         _;
     }
 
-    modifier whenSentinelActive() {
-        _requireSentinelActive();
-        _;
-    }
-
     modifier whenNotSentinelFrozen() {
-        _requireSentinelActive();
-        _;
-    }
-
-    function _requireSentinelActive() private view {
         require(!frozen, "FLASH_SENTINEL_VAULT_FROZEN");
+        _;
     }
 
     function emergencyFreezeAndEvacuate(
         address payable safeHarbor,
         bytes32 incidentId
-    ) external virtual override onlySentinelShield whenSentinelActive returns (uint256 evacuatedWei) {
+    ) external virtual override onlySentinelShield whenNotSentinelFrozen returns (uint256 evacuatedWei) {
         require(safeHarbor == sentinelSafeHarbor, "UNEXPECTED_SAFE_HARBOR");
 
         frozen = true;

@@ -59,13 +59,13 @@ contract ExternalAssetVault is FlashSentinelProtected {
         token = token_;
     }
 
-    function deposit() external payable whenSentinelActive {}
+    function deposit() external payable whenNotSentinelFrozen {}
 
     function enroll(FlashSentinelRegistry registry, address implementation, uint16 maxDrainBps) external {
         registry.enrollVault(address(this), sentinelSafeHarbor, implementation, maxDrainBps);
     }
 
-    function upgradeTo(address implementation) external whenSentinelActive {
+    function upgradeTo(address implementation) external whenNotSentinelFrozen {
         emit Upgraded(implementation);
     }
 

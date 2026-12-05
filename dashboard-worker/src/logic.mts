@@ -1,12 +1,13 @@
 const ENROLL_VAULT_SELECTOR = '0x29175a40'; // enrollVault(address,address,address,uint16)
 const ADDRESS_PATTERN = /^0x[0-9a-f]{40}$/i;
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
 
-interface RpcCall {
+export interface RpcCall {
   method: string;
   params: unknown[];
 }
 
-interface RadarTarget {
+export interface RadarTarget {
   name: string;
   category: string;
   address: string;
@@ -68,7 +69,11 @@ export function isStorageWord(value: unknown): value is string {
 export function slotToAddress(slot: unknown): string | null {
   if (!isStorageWord(slot)) return null;
   const address = '0x' + slot.slice(-40);
-  return /^0x0{40}$/.test(address) ? null : address;
+  return ZERO_ADDRESS_PATTERN.test(address) ? null : address;
+}
+
+export function isValidSafeHarbor(value: unknown): value is string {
+  return typeof value === 'string' && ADDRESS_PATTERN.test(value) && !ZERO_ADDRESS_PATTERN.test(value);
 }
 
 export function encodeEnrollVaultCalldata(
@@ -80,6 +85,9 @@ export function encodeEnrollVaultCalldata(
   const addresses = [vault, safeHarbor, allowlistedImpl];
   if (!addresses.every((address) => typeof address === 'string' && ADDRESS_PATTERN.test(address))) {
     throw new TypeError('Invalid enrollVault address');
+  }
+  if (!isValidSafeHarbor(safeHarbor)) {
+    throw new TypeError('SafeHarbor address must be nonzero');
   }
   if (!Number.isInteger(maxDrainBps) || maxDrainBps < 0 || maxDrainBps > 0xffff) {
     throw new RangeError('maxDrainBps must be a uint16');
@@ -101,10 +109,14 @@ export function parseRadarTarget(target: RadarTarget, results: readonly unknown[
     ...target,
     bytecodeBytes: (code.length - 2) / 2,
     upgradeable,
-    proxyStandard: eip1967Implementation ? 'EIP-1967 Proxy' : implementation ? 'OZ Legacy Proxy' : 'No known proxy slots',
+    proxyStandard: eip1967Implementation
+      ? 'EIP-1967 Implementation Slot'
+      : implementation
+        ? 'OZ Legacy Proxy Slot'
+        : 'No known proxy slots',
     implementation,
     proxyAdmin: slotToAddress(admin1967) || slotToAddress(adminOz),
-    takeoverRiskScore: upgradeable ? 72 : 18,
+    slotStatus: upgradeable ? 'Proxy slot populated' : 'No proxy slot',
     recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
   };
 }

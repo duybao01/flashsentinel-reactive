@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Interface, ZeroAddress } from 'ethers';
 import {
   encodeEnrollVaultCalldata,
+  isValidSafeHarbor,
   parseRadarTarget,
   rpcBatch,
   slotToAddress,
@@ -33,8 +34,13 @@ test('enrollVault calldata matches the compiled Registry ABI', () => {
   }
 });
 
-test('enrollment encoding rejects malformed addresses and invalid uint16 values', () => {
+test('SafeHarbor validation and enrollment encoding reject zero or malformed addresses and invalid uint16 values', () => {
+  assert.equal(isValidSafeHarbor(safeHarbor), true);
+  for (const invalidHarbor of ['', null, undefined, ZeroAddress, '0x12', '0x' + 'g'.repeat(40)]) {
+    assert.equal(isValidSafeHarbor(invalidHarbor), false);
+  }
   assert.throws(() => encodeEnrollVaultCalldata(vault, '0x12', implementation, 2500), /Invalid enrollVault address/);
+  assert.throws(() => encodeEnrollVaultCalldata(vault, ZeroAddress, implementation, 2500), /SafeHarbor address must be nonzero/);
   for (const invalidBps of [-1, 500.5, 65536, NaN]) {
     assert.throws(() => encodeEnrollVaultCalldata(vault, safeHarbor, ZeroAddress, invalidBps), /uint16/);
   }
@@ -97,24 +103,28 @@ test('slotToAddress extracts the low 20 bytes of a storage word', () => {
   }
 });
 
-test('parseRadarTarget distinguishes EIP-1967, legacy, and direct contracts', () => {
+test('parseRadarTarget distinguishes EIP-1967, legacy, and direct contracts without arbitrary numeric risk scores', () => {
   const code = '0x6080';
   const eip1967 = parseRadarTarget(target, [code, word(implementation), word(safeHarbor), word(vault), word(vault)]);
   assert.equal(eip1967.address, target.address);
   assert.equal(eip1967.bytecodeBytes, 2);
-  assert.equal(eip1967.proxyStandard, 'EIP-1967 Proxy');
+  assert.equal(eip1967.proxyStandard, 'EIP-1967 Implementation Slot');
+  assert.equal(eip1967.slotStatus, 'Proxy slot populated');
+  assert.equal('takeoverRiskScore' in eip1967, false);
   assert.equal(eip1967.implementation, implementation);
   assert.equal(eip1967.proxyAdmin, safeHarbor);
   assert.equal(eip1967.upgradeable, true);
 
   const legacy = parseRadarTarget(target, [code, zeroWord, zeroWord, word(implementation), word(safeHarbor)]);
-  assert.equal(legacy.proxyStandard, 'OZ Legacy Proxy');
+  assert.equal(legacy.proxyStandard, 'OZ Legacy Proxy Slot');
+  assert.equal(legacy.slotStatus, 'Proxy slot populated');
   assert.equal(legacy.implementation, implementation);
   assert.equal(legacy.proxyAdmin, safeHarbor);
   assert.equal(legacy.upgradeable, true);
 
   const direct = parseRadarTarget(target, [code, zeroWord, zeroWord, zeroWord, zeroWord]);
   assert.equal(direct.proxyStandard, 'No known proxy slots');
+  assert.equal(direct.slotStatus, 'No proxy slot');
   assert.equal(direct.implementation, null);
   assert.equal(direct.proxyAdmin, null);
   assert.equal(direct.upgradeable, false);

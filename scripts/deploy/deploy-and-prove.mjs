@@ -1,28 +1,15 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
-import { compileAll } from './compile.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, '..');
-const OMNI_SYSTEM = '0x8888888888888888888888888888888888888888';
-
-function loadEnv() {
-  const envPath = path.join(ROOT, '.env');
-  if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+)\s*$/);
-      if (m && !process.env[m[1]]) {
-        process.env[m[1]] = m[2].trim();
-      }
-    }
-  }
-}
-
-async function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
+import { compileAll } from '../compile.mjs';
+import {
+  DEFAULT_COOLDOWN_SECONDS,
+  OMNI_SYSTEM,
+  PROOF_PATH,
+  hardenShieldCooldown,
+  loadEnv,
+  mergeAndWriteProof,
+  requirePrivateKey,
+  sleep,
+} from './env.mjs';
 
 async function waitForReactiveLog(reactiveContract, eventName, minCountFn, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
@@ -102,10 +89,7 @@ async function waitForShieldIncident(shieldContract, expectedCount, originInclud
 
 async function main() {
   loadEnv();
-  const pk = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!/^(?:0x)?[0-9a-f]{64}$/i.test(pk ?? '')) {
-    throw new Error('Set a valid DEPLOYER_PRIVATE_KEY (run `npm run wallet:new` first).');
-  }
+  const pk = requirePrivateKey();
   const safeHarbor = process.env.SAFE_HARBOR_ADDRESS;
   if (!safeHarbor || !ethers.isAddress(safeHarbor) || ethers.getAddress(safeHarbor) === ethers.ZeroAddress) {
     throw new Error('Set SAFE_HARBOR_ADDRESS to a nonzero address under your control.');
@@ -137,23 +121,20 @@ async function main() {
   console.log(`Ethereum Sepolia Balance: ${ethers.formatEther(ethBal)} ETH`);
   console.log(`Reactive Lasna Balance: ${ethers.formatEther(lasnaBal)} lREACT`);
 
-  // Auto-bridge ETH -> lREACT (1:100) if Lasna balance < 1.0 lREACT
   const faucetIface = new ethers.Interface(['function request(address receiver) external payable']);
   if (lasnaBal < ethers.parseEther('1.0')) {
     let ftx = null;
     if (baseBal >= ethers.parseEther('0.015')) {
-      const swapEth = ethers.parseEther('0.015');
       ftx = await baseWallet.sendTransaction({
         to: baseLreactFaucet,
-        value: swapEth,
+        value: ethers.parseEther('0.015'),
         data: faucetIface.encodeFunctionData('request', [baseWallet.address]),
       });
       await ftx.wait();
     } else if (ethBal >= ethers.parseEther('0.015')) {
-      const swapEth = ethers.parseEther('0.015');
       ftx = await ethWallet.sendTransaction({
         to: ethLreactFaucet,
-        value: swapEth,
+        value: ethers.parseEther('0.015'),
         data: faucetIface.encodeFunctionData('request', [baseWallet.address]),
       });
       await ftx.wait();
@@ -179,14 +160,13 @@ async function main() {
   const vaultTopUpEth = isMicroBase ? ethers.parseEther('0.000003') : ethers.parseEther('0.0003');
   const shieldGasEth = isMicroBase ? ethers.parseEther('0.000012') : ethers.parseEther('0.0015');
 
-  // Step 1: Deploy or reuse Base Sepolia Origin Vault + Registry
   let vault, vaultAddr, registry, regAddr;
   if (process.env.EXISTING_VAULT && process.env.EXISTING_REGISTRY) {
     vaultAddr = process.env.EXISTING_VAULT;
     regAddr = process.env.EXISTING_REGISTRY;
     vault = new ethers.Contract(vaultAddr, compiled.MonitoredDeFiVault.abi, baseWallet);
     registry = new ethers.Contract(regAddr, compiled.FlashSentinelRegistry.abi, baseWallet);
-    console.log('\n[1/5] Reusing Base Sepolia Origin Vault & Registry:', vaultAddr, regAddr);
+    console.log('\n[1/6] Reusing Base Sepolia Origin Vault & Registry:', vaultAddr, regAddr);
     if (await vault.frozen()) {
       await (await vault.resetAfterGovernanceReview()).wait();
     }
@@ -194,7 +174,7 @@ async function main() {
       await (await vault.deposit({ value: vaultTopUpEth })).wait();
     }
   } else {
-    console.log('\n[1/5] Deploying MonitoredDeFiVault & FlashSentinelRegistry on Base Sepolia...');
+    console.log('\n[1/6] Deploying MonitoredDeFiVault & FlashSentinelRegistry on Base Sepolia...');
     const vaultFactory = new ethers.ContractFactory(compiled.MonitoredDeFiVault.abi, compiled.MonitoredDeFiVault.bytecode, baseWallet);
     vault = await vaultFactory.deploy(implV1, baseWallet.address, { value: vaultInitEth });
     await vault.waitForDeployment();
@@ -209,8 +189,7 @@ async function main() {
     console.log('MonitoredDeFiVault:', vaultAddr, '| FlashSentinelRegistry:', regAddr);
   }
 
-  // Step 2 (Reactive Omni official deployment order): Deploy FlashSentinelReactive FIRST on Lasna Omni!
-  console.log('\n[2/5] Deploying 2026 Reactive Omni FlashSentinelReactive (0x8888...8888) on Lasna...');
+  console.log('\n[2/6] Deploying FlashSentinelReactive on Lasna Omni...');
   const lasnaFeeData = await lasnaProvider.getFeeData();
   const lasnaGasPrice = lasnaFeeData.gasPrice && lasnaFeeData.gasPrice > 0n
     ? (lasnaFeeData.gasPrice * 12n) / 10n
@@ -237,10 +216,9 @@ async function main() {
   const reactiveDeployTx = reactive.deploymentTransaction()?.hash;
   console.log('FlashSentinelReactive (Lasna Omni):', reactiveAddr, 'tx:', reactiveDeployTx);
 
-  // Also pre-fund reserves on SYSTEM (0x8888...8888) via depositTo(reactiveAddr) so debt is never hit
   const sysContract = new ethers.Contract(
     OMNI_SYSTEM,
-    ['function depositTo(address) external payable', 'function reserves(address) external view returns (uint256)'],
+    ['function depositTo(address) external payable'],
     lasnaWallet
   );
   try {
@@ -251,8 +229,9 @@ async function main() {
     console.log('Note: SYSTEM.depositTo skipped/not needed:', e.shortMessage || e.message);
   }
 
-  // Step 3: Deploy 2026 Reactive Omni FlashSentinelShield on Base Sepolia with immutable `_CALLBACK_SENDER = reactiveAddr`!
-  console.log('\n[3/5] Deploying 2026 Omni FlashSentinelShield on Base Sepolia...');
+  // Deploy Shield with cooldown=0 during back-to-back scenarios, then harden to 5s after Scenario 3
+  // so CooldownUpdated(0, 5) is emitted on-chain and verified by `scripts/verify-live.mjs`.
+  console.log('\n[3/6] Deploying FlashSentinelShield on Base Sepolia...');
   const shieldFactory = new ethers.ContractFactory(
     compiled.FlashSentinelShield.abi,
     compiled.FlashSentinelShield.bytecode,
@@ -265,17 +244,14 @@ async function main() {
   const shieldAddr = await shield.getAddress();
   console.log('FlashSentinelShield (Base Sepolia):', shieldAddr);
 
-  // Wire shield on BOTH chains
   await (await vault.setSentinelShield(shieldAddr)).wait();
   await (await reactive.setShieldAddress(shieldAddr, { ...lasnaTxOpts, gasLimit: 200_000n })).wait();
-  console.log('[4/5] Wired shield on Base Sepolia Vault + Lasna Reactive! Waiting 6s for Omni indexers...');
+  console.log('[4/6] Wired shield on Base Sepolia Vault + Lasna Reactive. Waiting 6s...');
   await sleep(6000);
 
-  // Step 5: Execute Live End-to-End Scenarios and measure REAL 3-hop TX hashes + ms latency!
   const scenarios = [];
-  console.log('\n[5/5] Executing Live 3-Hop Scenarios on Base Sepolia <-> Reactive Lasna Omni...');
+  console.log('\n[5/6] Executing Base Sepolia <-> Reactive Lasna scenarios...');
 
-  // Scenario 0: Verify Lasna processed and ignored the allowlisted upgrade.
   const benignTx = await vault.upgradeTo(allowlistedV2);
   await benignTx.wait();
   const benignReactive = await waitForReactiveLog(
@@ -295,13 +271,10 @@ async function main() {
     callbackExpected: false,
     vaultRemainedActive: stillUnfrozen,
   });
-  console.log(`Scenario 0 (Allowlisted): origin=${benignTx.hash} | reactive=${benignReactive.reactiveTxHash} | vaultActive=${stillUnfrozen}`);
 
-  // Scenario 1: Malicious EIP-1967 Proxy Upgrade -> Lasna Threat Score 100 -> Base Sepolia Callback Freeze & Evacuate!
   const attack1Tx = await vault.upgradeTo(rogueImpl);
   const attack1Rec = await attack1Tx.wait();
   const t1Included = Date.now();
-  console.log(`Scenario 1 Origin tx confirmed: ${attack1Tx.hash}. Waiting for Lasna react() & Base Callback...`);
   const [r1Log, cb1] = await Promise.all([
     waitForReactiveLog(reactive, 'ThreatClassified', () => reactive.callbacksRequested(), 60_000),
     waitForShieldIncident(shield, 1, t1Included, 90_000),
@@ -319,17 +292,13 @@ async function main() {
     wallClockLatencyMs: cb1.wallClockLatencyMs,
     ...cb1.onChainRecord,
   });
-  console.log(`Scenario 1 COMPLETE in ${cb1.wallClockLatencyMs}ms! reactive=${r1Log.reactiveTxHash} | cb=${cb1.callbackTxHash}`);
 
-  // Re-arm + top up for Scenario 2
   await (await vault.resetAfterGovernanceReview()).wait();
   await (await vault.deposit({ value: vaultTopUpEth })).wait();
 
-  // Scenario 2: Unauthorized EIP-1967 AdminChanged Takeover -> Lasna Threat Score 95 -> Base Callback Freeze & Evacuate!
   const attack2Tx = await vault.changeAdmin(rogueAdmin);
   const attack2Rec = await attack2Tx.wait();
   const t2Included = Date.now();
-  console.log(`Scenario 2 Origin tx confirmed: ${attack2Tx.hash}. Waiting for Lasna react() & Base Callback...`);
   const [r2Log, cb2] = await Promise.all([
     waitForReactiveLog(reactive, 'ThreatClassified', async () => Number(await reactive.callbacksRequested()) >= 2 ? 1 : 0, 60_000),
     waitForShieldIncident(shield, 2, t2Included, 90_000),
@@ -347,17 +316,13 @@ async function main() {
     wallClockLatencyMs: cb2.wallClockLatencyMs,
     ...cb2.onChainRecord,
   });
-  console.log(`Scenario 2 COMPLETE in ${cb2.wallClockLatencyMs}ms! reactive=${r2Log.reactiveTxHash} | cb=${cb2.callbackTxHash}`);
 
-  // Re-arm + top up for Scenario 3
   await (await vault.resetAfterGovernanceReview()).wait();
   await (await vault.deposit({ value: vaultTopUpEth })).wait();
 
-  // Scenario 3: Rapid 45% TVL Liquidity Drain -> Lasna Threat Score 88 -> Base Callback Freeze & Evacuate!
   const attack3Tx = await vault.triggerRapidDrain(4500);
   const attack3Rec = await attack3Tx.wait();
   const t3Included = Date.now();
-  console.log(`Scenario 3 Origin tx confirmed: ${attack3Tx.hash}. Waiting for Lasna react() & Base Callback...`);
   const [r3Log, cb3] = await Promise.all([
     waitForReactiveLog(reactive, 'ThreatClassified', async () => Number(await reactive.callbacksRequested()) >= 3 ? 1 : 0, 60_000),
     waitForShieldIncident(shield, 3, t3Included, 90_000),
@@ -375,9 +340,11 @@ async function main() {
     wallClockLatencyMs: cb3.wallClockLatencyMs,
     ...cb3.onChainRecord,
   });
-  console.log(`Scenario 3 COMPLETE in ${cb3.wallClockLatencyMs}ms! reactive=${r3Log.reactiveTxHash} | cb=${cb3.callbackTxHash}`);
 
-  const proof = {
+  console.log(`\n[6/6] Hardening Base Sepolia Shield cooldown to ${DEFAULT_COOLDOWN_SECONDS}s...`);
+  const baseShieldCooldown = await hardenShieldCooldown(shield, shieldAddr, 84532, DEFAULT_COOLDOWN_SECONDS);
+
+  mergeAndWriteProof({
     deployedAt: new Date().toISOString(),
     network: {
       originChain: 'Base Sepolia',
@@ -399,12 +366,12 @@ async function main() {
     },
     reactiveDeployTxHash: reactiveDeployTx,
     scenarios,
-  };
-
-  const outPath = path.join(ROOT, 'deployments', 'live-proof.json');
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, JSON.stringify(proof, null, 2), 'utf8');
-  console.log(`\nALL 3-HOP LIVE PROOFS SAVED TO ${outPath}`);
+    cooldownHardening: {
+      cooldownSeconds: DEFAULT_COOLDOWN_SECONDS,
+      transactions: { baseShield: baseShieldCooldown },
+    },
+  });
+  console.log(`\nMerged Base Sepolia live proofs into ${PROOF_PATH}`);
 }
 
 main().catch((err) => {

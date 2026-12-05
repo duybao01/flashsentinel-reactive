@@ -363,7 +363,7 @@ function injectCallbackSender(payloadHex, reactiveContractAddress) {
   return selector + padded + payloadHex.slice(10 + 64);
 }
 
-test('FlashSentinel 2026 Reactive Omni (0x8888...8888) full dual-chain loop, dynamic subscribe & security invariants', async () => {
+test('FlashSentinel Reactive Omni (0x8888...8888) dual-chain loop, dynamic subscribe & security invariants', async () => {
   const BASE_SEPOLIA_ID = 84532;
   const deployer = new ethers.Wallet('0x' + '11'.repeat(32));
   const callbackProxy = new ethers.Wallet('0x' + '22'.repeat(32));
@@ -500,7 +500,7 @@ test('FlashSentinel 2026 Reactive Omni (0x8888...8888) full dual-chain loop, dyn
   // subCount increases by +3 (Upgraded, AdminChanged, LargeDrainDetected) dynamically inside react()!
   assert.equal(Number(await lasnaOmni.callView(OMNI_SYSTEM_ADDR, sysIface, 'subCount')), 8);
 
-  // Verify Scenario 3 (AdminChanged + Rapid Drain + Cooldown)
+  // Verify Scenario 3: AdminChanged evacuation after cooldown window
   await baseChain.sendTx(deployer, { to: vault.address, data: vault.iface.encodeFunctionData('resetAfterGovernanceReview', []) });
   await baseChain.sendTx(deployer, { to: vault.address, data: vault.iface.encodeFunctionData('deposit', []), value: ethers.parseEther('0.8') });
   const adminTx = await baseChain.sendTx(deployer, { to: vault.address, data: vault.iface.encodeFunctionData('changeAdmin', [rogueAdmin]) });
