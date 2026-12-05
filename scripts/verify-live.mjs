@@ -147,6 +147,13 @@ function countEmitterLogs(receipt, emitterAddress) {
   return (receipt.logs || []).filter((l) => sameAddr(l.address, emitterAddress)).length;
 }
 
+if (process.argv.includes('--latency-benchmark')) {
+  await verifyLatencyBenchmark();
+  lasnaAgent.destroy();
+  await new Promise((resolve) => process.stdout.write('', resolve));
+  process.exit(0);
+}
+
 const t0 = Date.now();
 console.log('=== FlashSentinel Live 3-Network Deep On-Chain Verifier (Zero-Key) ===\n');
 
@@ -468,3 +475,102 @@ const elapsedMs = Date.now() - t0;
 console.log(
   `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} HEAD runtime bytecode parity + 8/8 Sourcify exact_match + 3/3 active Lasna rnk_getFilters + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
 );
+
+async function getBenchmarkLasnaReceipts(hashes) {
+  const receipts = new Map();
+  for (let i = 0; i < hashes.length; i += 5) {
+    const group = hashes.slice(i, i + 5);
+    const payload = JSON.stringify(group.map((hash, id) => ({
+      jsonrpc: '2.0', id, method: 'eth_getTransactionReceipt', params: [hash],
+    })));
+    const results = await retryRead('Lasna benchmark receipt batch', LASNA_RPCS, async (url, signal) => {
+      const response = await postLasna(url, { 'Content-Type': 'application/json' }, payload, signal);
+      assert.equal(response?.length, group.length, 'Wrong Lasna batch response length');
+      return group.map((hash, id) => {
+        const receipt = response.find((item) => item.id === id)?.result;
+        assert.equal(receipt?.transactionHash?.toLowerCase(), hash.toLowerCase(), `Wrong Lasna receipt for ${hash}`);
+        assert.equal(receipt.status, '0x1', `Lasna transaction failed: ${hash}`);
+        return receipt;
+      });
+    });
+    group.forEach((hash, index) => receipts.set(hash, results[index]));
+  }
+  return receipts;
+}
+
+async function verifyLatencyBenchmark() {
+  const benchmarkPath = path.resolve(__dirname, '..', 'deployments', 'base-latency-benchmark.json');
+  const benchmark = JSON.parse(fs.readFileSync(benchmarkPath, 'utf8'));
+  const { vault, registry, reactive, shield } = benchmark.testnetContracts;
+  const deployed = {
+    registry: proof.contracts.FlashSentinelRegistry,
+    reactive: proof.contracts.FlashSentinelReactive,
+    shield: proof.contracts.FlashSentinelShield,
+    vault: proof.contracts.MonitoredDeFiVault,
+  };
+  assert.ok(sameAddr(registry, deployed.registry), 'Benchmark Registry differs from submission');
+  assert.ok(sameAddr(reactive, deployed.reactive), 'Benchmark Reactive differs from submission');
+  assert.ok(sameAddr(shield, deployed.shield), 'Benchmark Shield differs from submission');
+  assert.ok(!sameAddr(vault, deployed.vault), 'Benchmark vault must be separate from the demo vault');
+  assert.equal(benchmark.cooldownSeconds, 5, 'Unexpected benchmark cooldown');
+  const confirmed = benchmark.runs.filter((run) => run.outcome === 'confirmed');
+  assert.ok(confirmed.length > 0 && benchmark.runs.length <= benchmark.plannedRuns, 'Invalid benchmark sample count');
+  const [enrollment, lasnaReceipts] = await Promise.all([
+    fetchTxProof('base', BASE_RPCS, benchmark.enrollmentTx),
+    getBenchmarkLasnaReceipts([benchmark.subscriptionTx, ...confirmed.map((run) => run.lasnaTx)]),
+  ]);
+  const enrolled = findEvent(enrollment.receipt, 'VaultEnrolled', registry);
+  const subscribed = findEvent(lasnaReceipts.get(benchmark.subscriptionTx), 'PolicySyncedAndSubscribed', reactive);
+  assert.ok(sameAddr(enrolled?.args.vault, vault) && sameAddr(subscribed?.args.vault, vault), 'Benchmark enrollment or subscription mismatch');
+
+  const seen = new Set();
+  const blocks = [];
+  const seconds = [];
+  let previousCallbackTimestamp;
+  for (const run of confirmed) {
+    const [origin, callback] = await Promise.all([
+      fetchTxProof('base', BASE_RPCS, run.originTx),
+      fetchTxProof('base', BASE_RPCS, run.callbackTx),
+    ]);
+    const signal = findEvent(origin.receipt, 'LargeDrainDetected', vault);
+    const threat = findEvent(lasnaReceipts.get(run.lasnaTx), 'ThreatClassified', reactive);
+    const handled = findEvent(callback.receipt, 'ShieldExecuted', shield);
+    const frozen = findEvent(callback.receipt, 'EmergencyFrozenAndEvacuated', vault);
+    assert.ok(signal && threat && handled && frozen, `Run ${run.run}: expected four event logs`);
+    const incident = ethers.solidityPackedKeccak256(
+      ['uint256', 'address', 'uint256', 'uint256', 'uint256'],
+      [84532, vault, BigInt(origin.hash), BigInt(signal.log.logIndex), BigInt(signal.log.topics[0])],
+    );
+    assert.ok(!seen.has(incident), `Run ${run.run}: duplicate incident`);
+    seen.add(incident);
+    assert.equal(signal.args.drainBps, 5000n, `Run ${run.run}: wrong workload`);
+    assert.ok(threat.args.callbackRequested && sameAddr(threat.args.vault, vault) && sameAddr(handled.args.vault, vault));
+    for (const event of [threat, handled, frozen]) {
+      assert.equal(event.args.incidentId, incident, `Run ${run.run}: incident does not match origin`);
+    }
+    assert.ok(sameAddr(handled.args.safeHarbor, enrolled.args.safeHarbor) && sameAddr(frozen.args.safeHarbor, enrolled.args.safeHarbor));
+    assert.equal(handled.args.evacuatedWei, ethers.parseEther('0.000001'));
+    assert.equal(frozen.args.evacuatedWei, handled.args.evacuatedWei);
+    assert.equal(String(handled.args.evacuatedWei), run.evacuatedWei);
+    assert.equal(run.incidentId, incident);
+    assert.equal(origin.timestamp, run.originTimestamp);
+    assert.equal(callback.timestamp, run.callbackTimestamp);
+    assert.equal(origin.blockNumber, run.originBlock);
+    assert.equal(callback.blockNumber, run.callbackBlock);
+    if (previousCallbackTimestamp != null) {
+      assert.ok(origin.timestamp >= previousCallbackTimestamp + benchmark.cooldownSeconds, `Run ${run.run}: trigger overlaps cooldown`);
+    }
+    previousCallbackTimestamp = callback.timestamp;
+    const blockDelta = callback.blockNumber - origin.blockNumber;
+    const blockSeconds = callback.timestamp - origin.timestamp;
+    assert.equal(run.blockDelta, blockDelta);
+    assert.equal(run.blockSeconds, blockSeconds);
+    assert.equal(Number(handled.args.endToEndSeconds), blockSeconds);
+    blocks.push(blockDelta);
+    seconds.push(blockSeconds);
+  }
+  function nearestRank(values, quantile) {
+    return values.toSorted((a, b) => a - b)[Math.ceil(quantile * values.length) - 1];
+  }
+  console.log(`BASE LATENCY BENCHMARK VERIFIED: ${confirmed.length}/${benchmark.runs.length} broadcast runs confirmed; ${confirmed.length * 3} run receipts; p50/p95 ${nearestRank(blocks, 0.5)}/${nearestRank(blocks, 0.95)} blocks and ${nearestRank(seconds, 0.5)}/${nearestRank(seconds, 0.95)} s by block timestamp.`);
+}

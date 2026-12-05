@@ -18,6 +18,27 @@ The zero-key verifier matches **11/11 HEAD runtimes**, checks **8/8 Sourcify `ex
 | **Base L2 Admin & Drain Signals** | [Admin](https://base-sepolia.blockscout.com/tx/0x6f53d31027b2c255848b06c4f6be6b295d6fd0c1a897c9a3fd37f6588a43ce78) / [Drain](https://base-sepolia.blockscout.com/tx/0xeda5a6aff150b9547a7161459841d0bcea7fd4fdc7dc4498ecc622f6a6fc2532) → [Callbacks](docs/live-proof.md#scenario-receipts) | **2 s** (8 blks) / **1 s** (7 blks) · **0.0003 ETH** each |
 | **Allowlisted Upgrade (Negative Test)** | [Origin](https://base-sepolia.blockscout.com/tx/0xfddaff6683d1484117206d103d11508cfd847e7537a384c7bb90f61826137bcf) → [Lasna](https://lasna.reactscan.net/tx/0xdc1c9c7fe4af46c1ea611bdd6bacb34bd47747b382148eab70382a0842e69a5b) | **0 callbacks** (`BenignUpgradeIgnored`) |
 
+## Repeated Base Sepolia Latency Benchmark
+
+**20/20 full loops confirmed** on Base Sepolia → Reactive Lasna → Base Sepolia using one dedicated test vault and the deployed Registry, Reactive contract and Shield. The Shield froze the fixture and evacuated **0.000001 testnet ETH per run** with its five-second cooldown enabled. Each run used the same controlled drain signal.
+
+| Measurement | p50 | p95 | Slowest |
+|---|---:|---:|---:|
+| Origin-to-callback Base block distance | 5 blocks | 8 blocks | 9 blocks |
+| Callback block timestamp minus origin block timestamp | 1 s | 2 s | 2 s |
+| Local RPC observation time | 1.331 s | 2.311 s | 2.393 s |
+
+Percentiles use nearest rank. Block timestamps have one-second resolution. RPC observation times depend on the provider and polling schedule. These figures cover the repeated Base testnet workload. The Ethereum routes above have separate single-run measurements.
+
+[Raw data and all 60 run transaction hashes](deployments/base-latency-benchmark.json) · [First full loop](https://base-sepolia.blockscout.com/tx/0xb3b1d7359edaee8553a678d6fcc3a35b39ebfe1f9eb5381e91041eb114d6b799) · [Last callback](https://base-sepolia.blockscout.com/tx/0x13eec69b94f8b8ed671e67849957a483bbf4ab1477119291f0a8fbfab513cdad)
+
+Replay the benchmark from public receipts with no wallet or key.
+
+```bash
+npm ci
+npm run verify:live -- --latency-benchmark
+```
+
 ## Production Integration & Hardened v2
 
 - [Treasury guard](examples/ERC4626FlashSentinelVault.sol) implements `IFlashSentinelGuard` for an owner-managed ERC-20 and ETH treasury. The EVM suite exercises deposits, withdrawals, Shield authentication, and the sweep to SafeHarbor.
