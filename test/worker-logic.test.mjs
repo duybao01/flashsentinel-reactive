@@ -6,6 +6,7 @@ import worker from '../dashboard-worker/src/index.ts';
 import { LIVE_PROOF } from '../dashboard-worker/src/proof.ts';
 import { verifyAllLiveProofs } from '../dashboard-worker/src/rpc.ts';
 import {
+  buildVaultEnrollment,
   encodeEnrollVaultCalldata,
   isValidSafeHarbor,
   parseRadarTarget,
@@ -77,6 +78,46 @@ test('missing cross-chain callback fails the expected 19-hop proof before contac
   assert.equal(result.expectedCount, 19);
   assert.deepEqual(result.missingHops, ['cross-chain-base-to-sepolia:callback:eth']);
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Moonwell Comptroller getter resolves upgradeability without a populated proxy slot', () => {
+  const moonwell = { name: 'Moonwell Comptroller', category: 'Lending', address: '0xfBb21d0380beE3312B33c4353c8936a0F13EF26C' };
+  const noSlots = ['0x6000', zeroWord, zeroWord, zeroWord, zeroWord];
+  const result = parseRadarTarget(moonwell, noSlots, word(implementation));
+  assert.equal(result.upgradeable, true);
+  assert.equal(result.proxyStandard, 'Compound Comptroller Implementation');
+  assert.equal(result.implementation, implementation);
+  assert.match(result.recommendedShield, /Compound upgrade events require an adapter/);
+  for (const empty of [null, '0x', zeroWord, '0x01' + word(implementation).slice(4)]) {
+    assert.equal(parseRadarTarget(moonwell, noSlots, empty).upgradeable, false);
+  }
+});
+
+test('Safe Transaction Builder and cast outputs carry identical Registry enrollment calldata', () => {
+  const registryAddress = LIVE_PROOF.contracts.FlashSentinelRegistry;
+  const owner = safeHarbor;
+  const { abi } = JSON.parse(readFileSync(new URL('../artifacts/FlashSentinelRegistry.json', import.meta.url), 'utf8'));
+  const registry = new Interface(abi);
+  const tools = buildVaultEnrollment({
+    chainId: 84532, registry: registryAddress, rpcUrl: 'https://sepolia.base.org',
+    owner, vault, safeHarbor, allowlistedImpl: implementation, maxDrainBps: 2500,
+  });
+  const data = registry.encodeFunctionData('enrollVault', [vault.toLowerCase(), safeHarbor, implementation, 2500]);
+  assert.equal(tools.enrollVaultCalldata, data);
+  assert.equal(tools.castCommand, ['cast send --rpc-url https://sepolia.base.org --from', owner,
+    '--interactive --data', data, registryAddress].join(' '));
+  assert.equal(tools.safeTxBuilderJson.version, '1.0');
+  assert.equal(tools.safeTxBuilderJson.chainId, '84532');
+  assert.equal(tools.safeTxBuilderJson.meta.createdFromSafeAddress, owner);
+  assert.ok(Number.isSafeInteger(tools.safeTxBuilderJson.createdAt));
+  assert.deepEqual(tools.safeTxBuilderJson.transactions, [{ to: registryAddress, value: '0', data }]);
+});
+
+test('optional guard eth_call tolerates an EVM revert and surfaces provider errors', async () => {
+  const optional = [{ method: 'eth_call', params: [{ to: vault, data: '0x583ee5e0' }, 'latest'], allowCallRevert: true }];
+  const error = (code, message) => responseUrl([{ jsonrpc: '2.0', id: 1, error: { code, message } }]);
+  assert.deepEqual(await rpcBatch(error(3, 'execution reverted'), optional), [null]);
+  await assert.rejects(rpcBatch(error(-32005, 'rate limit exceeded'), optional), /rate limit exceeded/);
 });
 
 test('enrollVault calldata matches the compiled Registry ABI', () => {

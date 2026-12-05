@@ -1,5 +1,6 @@
 import {
-  encodeEnrollVaultCalldata,
+  buildVaultEnrollment,
+  decodeAddressWord,
   isStorageWord,
   isValidSafeHarbor,
   parseRadarTarget,
@@ -60,18 +61,31 @@ const SEL_INCIDENT_COUNT = '0x95962692';
 const SEL_ENROLLED_COUNT = '0x2ac16cad';
 const SEL_VAULT_FROZEN = '0x054f7d9c';
 const SEL_GET_INCIDENT = '0x9578615e';
+const SEL_COMPTROLLER_IMPL = '0xbb82aa5e';
+const SEL_LAST_THREAT_TIMESTAMP = '0x583ee5e0';
+const SEL_SENTINEL_SHIELD = '0xf5bb0046';
+const SEL_SENTINEL_SAFE_HARBOR = '0xd210f65d';
+const SEL_OWNER = '0x8da5cb5b';
+const SEL_POLICIES = '0x20e98698';
+const ADAPTER_EXAMPLE = 'examples/ERC4626FlashSentinelVault.sol';
 
 export const ENROLLMENT_NETWORKS = {
   'base-sepolia': {
     chainId: '0x14a34',
     label: 'Base Sepolia',
     registry: LIVE_PROOF.contracts.FlashSentinelRegistry,
+    shield: LIVE_PROOF.contracts.FlashSentinelShield,
+    legacyVault: LIVE_PROOF.contracts.MonitoredDeFiVault,
+    rpcUrl: 'https://sepolia.base.org',
     explorer: `${BASE_EXPLORER}/tx/`,
   },
   'eth-sepolia': {
     chainId: '0xaa36a7',
     label: 'Ethereum Sepolia',
     registry: LIVE_PROOF.crossChainProof.contracts.EthSepoliaRegistry,
+    shield: LIVE_PROOF.dynamicSubscribeProof.contracts.EthSepoliaDynamicShield,
+    legacyVault: LIVE_PROOF.dynamicSubscribeProof.contracts.EthSepoliaVault2,
+    rpcUrl: 'https://sepolia.gateway.tenderly.co',
     explorer: `${ETH_EXPLORER}/tx/`,
   },
 } as const;
@@ -125,6 +139,10 @@ function chainRpc(chain: string, configuredBaseRpc?: string) {
   }
 }
 
+function viewCall(to: string, data: string, allowCallRevert = false): RpcCall {
+  return { method: 'eth_call', params: [{ to, data }, 'latest'], allowCallRevert };
+}
+
 function enrollmentNetwork(chain: string) {
   return Object.hasOwn(ENROLLMENT_NETWORKS, chain)
     ? ENROLLMENT_NETWORKS[chain as keyof typeof ENROLLMENT_NETWORKS]
@@ -158,39 +176,83 @@ export async function inspectProxy(chain: string, address: string, safeHarborInp
 
   const isContract = code !== '0x';
   const eip1967Impl = slotToAddress(impl1967);
-  const implementation = eip1967Impl || slotToAddress(implOz);
+  const legacyImpl = slotToAddress(implOz);
   const beacon = slotToAddress(beacon1967);
   const proxyAdmin = slotToAddress(admin1967) || slotToAddress(adminOz);
-  const proxyStandard = eip1967Impl
-    ? 'EIP-1967 Implementation Slot'
-    : beacon
-      ? 'EIP-1967 Beacon Slot'
-      : slotToAddress(implOz)
-        ? 'OZ Legacy Proxy Slot'
-        : 'No Known Proxy Slots';
+  const hasProxySlot = Boolean(eip1967Impl || legacyImpl || beacon);
+  const enrollment = isContract ? enrollmentNetwork(chain) : null;
+
+  const guardCalls = [SEL_LAST_THREAT_TIMESTAMP, SEL_VAULT_FROZEN, SEL_SENTINEL_SHIELD, SEL_SENTINEL_SAFE_HARBOR, SEL_OWNER];
+  const details = isContract ? await rpcBatch(meta.rpc, [
+    ...guardCalls.map((selector) => viewCall(address, selector, true)),
+    ...(proxyAdmin ? [{ method: 'eth_getCode', params: [proxyAdmin, 'latest'] }] : []),
+    ...(!hasProxySlot ? [viewCall(address, SEL_COMPTROLLER_IMPL, true)] : []),
+    ...(enrollment ? [viewCall(enrollment.registry, SEL_POLICIES + address.slice(2).padStart(64, '0'))] : []),
+  ]) : [];
+  const [timestampWord, frozenWord, shieldWord, harborWord, ownerWord] = details;
+  const comptroller = isContract && !hasProxySlot
+    ? decodeAddressWord(details[guardCalls.length + Number(Boolean(proxyAdmin))])
+    : null;
+  const implementation = eip1967Impl || legacyImpl || comptroller;
+  const proxyStandard = eip1967Impl ? 'EIP-1967 Implementation Slot'
+    : beacon ? 'EIP-1967 Beacon Slot'
+    : legacyImpl ? 'OZ Legacy Proxy Slot'
+    : comptroller ? 'Compound Comptroller Implementation'
+    : 'No Known Proxy Slots';
+  const upgradeable = Boolean(implementation || beacon);
 
   let adminType = 'None';
-  if (proxyAdmin) {
-    const adminCode = await rpcSingle(meta.rpc, 'eth_getCode', [proxyAdmin, 'latest']);
+  if (proxyAdmin && isContract) {
+    const adminCode = details[guardCalls.length];
     if (typeof adminCode !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(adminCode)) {
       throw new Error('Invalid RPC response for proxy admin code');
     }
     adminType = adminCode !== '0x' ? 'Smart Contract (ProxyAdmin / Multisig)' : 'EOA (Single Key)';
   }
+  const slotSummary = !isContract ? 'EOA / No Contract Bytecode'
+    : comptroller ? 'Comptroller implementation getter resolved'
+    : upgradeable && adminType === 'EOA (Single Key)' ? 'Proxy Slot Populated (EOA Admin)'
+    : upgradeable ? 'Proxy Slot Populated' : 'No Proxy Slot Detected';
 
-  const upgradeable = Boolean(implementation || beacon);
-  const slotSummary = !isContract
-    ? 'EOA / No Contract Bytecode'
-    : upgradeable && adminType === 'EOA (Single Key)'
-      ? 'Proxy Slot Populated (EOA Admin)'
-      : upgradeable
-        ? 'Proxy Slot Populated'
-        : 'No Proxy Slot Detected';
+  const shield = decodeAddressWord(shieldWord);
+  const configuredHarbor = decodeAddressWord(harborWord);
+  const timestamp = isStorageWord(timestampWord) && BigInt(timestampWord) <= 0xffffffffffffffffn
+    ? BigInt(timestampWord).toString() : null;
+  const frozen = isStorageWord(frozenWord) && BigInt(frozenWord) <= 1n ? BigInt(frozenWord) === 1n : null;
+  const legacyVault = enrollment?.legacyVault.toLowerCase() === address.toLowerCase();
+  const compatible = timestamp !== null && frozen !== null && shield !== null &&
+    Boolean(configuredHarbor || legacyVault) && (!enrollment || shield === enrollment.shield.toLowerCase());
 
-  const allowlistedImpl = implementation || '0x0000000000000000000000000000000000000000';
-  const recommendedMaxDrainBps = upgradeable ? 2000 : 2500;
-  const enrollment = isContract ? enrollmentNetwork(chain) : null;
+  let owner = compatible ? decodeAddressWord(ownerWord) : null;
+  // Preserve the current policy on re-enrollment. A newly detected implementation needs
+  // operator review before it is safe to authorize, even if the slot is already populated.
+  let allowlistedImpl = '0x0000000000000000000000000000000000000000';
+  let recommendedMaxDrainBps = upgradeable ? 2000 : 2500;
+  if (enrollment && compatible) {
+    const policy = details.at(-1);
+    if (typeof policy !== 'string' || !/^0x[0-9a-f]{448}$/i.test(policy)) {
+      throw new Error('Invalid RPC response for Registry policy');
+    }
+    const policyWord = (index: number) => '0x' + policy.slice(2 + index * 64, 2 + (index + 1) * 64);
+    const policyOwner = decodeAddressWord(policyWord(1));
+    if (policyOwner) {
+      owner = policyOwner;
+      allowlistedImpl = decodeAddressWord(policyWord(3)) ?? allowlistedImpl;
+      const threshold = hexToDec(policyWord(4));
+      if (threshold === null || threshold < 500 || threshold > 10_000) {
+        throw new Error('Invalid Registry drain threshold');
+      }
+      recommendedMaxDrainBps = threshold;
+    }
+  }
   const safeHarbor = enrollment && trimmedSafeHarbor ? trimmedSafeHarbor : null;
+  const harborMatches = !configuredHarbor || configuredHarbor === safeHarbor?.toLowerCase();
+  const enrollmentTools = enrollment && compatible && owner && safeHarbor && harborMatches
+    ? buildVaultEnrollment({
+        chainId: meta.chainId, registry: enrollment.registry, rpcUrl: enrollment.rpcUrl,
+        owner, vault: address, safeHarbor, allowlistedImpl, maxDrainBps: recommendedMaxDrainBps,
+      })
+    : null;
 
   return {
     chain: meta.label,
@@ -202,27 +264,31 @@ export async function inspectProxy(chain: string, address: string, safeHarborInp
     upgradeable,
     proxyStandard,
     slotSummary,
-    slotCheckNote: 'Slot inspection reads EIP-1967 / Beacon / OZ storage slots; it does not prove delegatecall proxy bytecode.',
+    slotCheckNote: 'Proxy slots and the Comptroller getter identify implementation signals. Guard getters check the vault interface and Shield assignment.',
     implementation,
     beacon,
     proxyAdmin,
     adminType,
+    compatibility: compatible ? 'COMPATIBLE_VAULT' : 'REQUIRES_ADAPTER',
+    adapterExample: compatible ? null : ADAPTER_EXAMPLE,
+    guard: { shield, expectedShield: enrollment?.shield ?? null, configuredHarbor, lastThreatEventTimestamp: timestamp, frozen },
+    castCommand: enrollmentTools?.castCommand ?? null,
+    safeTxBuilderJson: enrollmentTools?.safeTxBuilderJson ?? null,
     recommendedPolicy: {
       registryAddress: enrollment?.registry ?? null,
       safeHarbor,
       allowlistedImpl,
       maxDrainBps: recommendedMaxDrainBps,
-      enrollVaultCalldata: enrollment && safeHarbor
-        ? encodeEnrollVaultCalldata(address, safeHarbor, allowlistedImpl, recommendedMaxDrainBps)
-        : null,
+      requiredSender: owner,
+      enrollVaultCalldata: enrollmentTools?.enrollVaultCalldata ?? null,
     },
-    recommendedAction: !isContract
-      ? 'No contract bytecode found at this address.'
-      : !enrollment
-        ? 'Read-only slot inspection. Live testnet enrollment is available on Base Sepolia and Ethereum Sepolia.'
-        : !safeHarbor
-          ? 'Enter your own nonzero SafeHarbor address to generate testnet enrollVault() calldata.'
-          : `Ready to submit enrollVault() on ${enrollment.label} with your SafeHarbor address. Registry requires vault or vault owner() consent.`,
+    recommendedAction: !compatible
+      ? `Use ${ADAPTER_EXAMPLE} or configure a guard for the selected Shield before enrolling.`
+      : !enrollment ? 'Live enrollment is available on Base Sepolia and Ethereum Sepolia.'
+      : !owner ? 'Use the vault contract to enroll, or expose its consenting owner through owner().'
+      : !safeHarbor ? 'Supply the SafeHarbor address to generate enrollment calldata.'
+      : !harborMatches ? 'The supplied SafeHarbor must match the vault’s configured SafeHarbor.'
+      : `Use the consenting owner ${owner} on ${enrollment.label} to submit enrollVault().`,
   };
 }
 
@@ -239,6 +305,7 @@ export async function scanBaseMainnetRadar(configuredRpc?: string) {
     const calls: RpcCall[] = [
       { method: 'eth_getCode', params: [target.address, 'latest'] },
       ...slots.map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
+      viewCall(target.address, SEL_COMPTROLLER_IMPL, true),
     ];
     const firstRpc = (offset + index) % publicRpcs.length;
     const rpcs = [...publicRpcs.slice(firstRpc), ...publicRpcs.slice(0, firstRpc)];
@@ -252,7 +319,7 @@ export async function scanBaseMainnetRadar(configuredRpc?: string) {
       try {
         rpcRequestsRemaining -= 1;
         const results = await rpcBatch(rpc, calls, Math.min(RADAR_RPC_TIMEOUT_MS, remainingMs));
-        return parseRadarTarget(target, results);
+        return parseRadarTarget(target, results.slice(0, -1), results.at(-1));
       } catch (error) {
         const message = error instanceof Error ? error.message : 'RPC batch failed';
         if (message === 'RPC batch HTTP 429') rateLimited.add(rpc);
@@ -275,7 +342,7 @@ export async function scanBaseMainnetRadar(configuredRpc?: string) {
 
   return {
     network: 'Base Mainnet (8453)',
-    rpcBatchSize: 1 + slots.length,
+    rpcBatchSize: 2 + slots.length,
     upgradeableCount: protocols.filter((p) => p.upgradeable).length,
     checkedAt: new Date().toISOString(),
     protocols,

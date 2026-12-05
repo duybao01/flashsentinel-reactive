@@ -340,6 +340,110 @@ test('FlashSentinelProtected restricts evacuation and freezes guarded deposits a
   await assert.rejects(chain.sendTx(shield, evacuation), /FLASH_SENTINEL_VAULT_FROZEN/);
 });
 
+function compileTreasury() {
+  const root = path.resolve(__dirname, '..');
+  const example = 'examples/ERC4626FlashSentinelVault.sol';
+  const guard = 'contracts/interfaces/IFlashSentinelGuard.sol';
+  const token = 'TreasuryTestToken.sol';
+  const output = JSON.parse(solc.compile(JSON.stringify({
+    language: 'Solidity',
+    sources: {
+      [example]: { content: fs.readFileSync(path.join(root, example), 'utf8') },
+      [guard]: { content: fs.readFileSync(path.join(root, guard), 'utf8') },
+      [token]: { content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.29;
+contract TreasuryTestToken {
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+    constructor() { balanceOf[msg.sender] = 1000; }
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+    function transfer(address recipient, uint256 amount) external returns (bool) {
+        balanceOf[msg.sender] -= amount;
+        balanceOf[recipient] += amount;
+        return true;
+    }
+    function transferFrom(address sender, address recipient, uint256 amount) external returns (bool) {
+        allowance[sender][msg.sender] -= amount;
+        balanceOf[sender] -= amount;
+        balanceOf[recipient] += amount;
+        return true;
+    }
+}` },
+    },
+    settings: { evmVersion: 'cancun', outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object'] } } },
+  })));
+  const diagnostics = output.errors ?? [];
+  assert.equal(diagnostics.length, 0, diagnostics.map(({ formattedMessage }) => formattedMessage).join('\n'));
+  return [output.contracts[example].FlashSentinelTreasuryVault, output.contracts[token].TreasuryTestToken]
+    .map(({ abi, evm }) => ({ abi, bytecode: '0x' + evm.bytecode.object }));
+}
+
+test('treasury adapter compiles cleanly and authenticated Shield freezes and sweeps ETH and ERC-20', async () => {
+  const timestamp = 1796010000n;
+  const chain = await createLocalChain(timestamp);
+  const owner = ethers.Wallet.createRandom();
+  const proxy = ethers.Wallet.createRandom();
+  const stranger = ethers.Wallet.createRandom();
+  const reactive = ethers.Wallet.createRandom().address;
+  const harbor = ethers.Wallet.createRandom().address;
+  const recipient = ethers.Wallet.createRandom().address;
+  await chain.fund(owner);
+  await chain.fund(proxy);
+  await chain.fund(stranger);
+
+  const [vaultArtifact, tokenArtifact] = compileTreasury();
+  const token = await chain.deploy(owner, tokenArtifact);
+  const registry = await chain.deploy(owner, loadArtifact('FlashSentinelRegistry'));
+  const shield = await chain.deploy(owner, loadArtifact('FlashSentinelShield'), [proxy.address, reactive, registry.address, 5]);
+  const vault = await chain.deploy(owner, vaultArtifact, [shield.address, harbor, token.address, owner.address]);
+  const tx = ({ address, iface }, name, args = [], value = 0n) =>
+    ({ to: address, data: iface.encodeFunctionData(name, args), value });
+  const readToken = (address) => chain.callView(token.address, token.iface, 'balanceOf', [address]);
+  const ethDeposit = tx(vault, 'deposit', [], ethers.parseEther('2'));
+  const ethWithdrawal = tx(vault, 'withdrawETH', [ethers.parseEther('0.5'), recipient]);
+  const tokenDeposit = tx(vault, 'depositToken', [400n]);
+  const tokenWithdrawal = tx(vault, 'withdrawToken', [100n, recipient]);
+
+  await chain.sendTx(owner, tx(registry, 'enrollVault', [vault.address, harbor, ethers.ZeroAddress, 2500]));
+  await chain.sendTx(owner, tx(token, 'approve', [vault.address, 800n]));
+  await chain.sendTx(owner, ethDeposit);
+  await chain.sendTx(owner, tokenDeposit);
+  await assert.rejects(chain.sendTx(stranger, ethWithdrawal), /ONLY_OWNER/);
+  await chain.sendTx(owner, ethWithdrawal);
+  const { logs } = await chain.sendTx(owner, tokenWithdrawal);
+  const drain = logs.filter((log) => log.address === vault.address)
+    .map((log) => vault.iface.parseLog(log)).find((log) => log.name === 'LargeDrainDetected');
+  assert.deepEqual(drain.args.toArray(), [owner.address, 100n, 2500n, timestamp]);
+  assert.equal(await chain.getBalance(recipient), ethers.parseEther('0.5'));
+  assert.equal(await readToken(recipient), 100n);
+  assert.equal(await chain.getBalance(vault.address), ethers.parseEther('1.5'));
+  assert.equal(await readToken(vault.address), 300n);
+  assert.equal(await chain.callView(vault.address, vault.iface, 'lastThreatEventTimestamp'), timestamp);
+
+  const incident = ethers.id('treasury-adapter-mitigation');
+  const callback = tx(shield, 'executeMitigation', [reactive, incident, vault.address, 3, 88, timestamp, ethers.id('token-drain')]);
+  await assert.rejects(chain.sendTx(stranger, tx(vault, 'emergencyFreezeAndEvacuate', [harbor, incident])), /ONLY_FLASH_SENTINEL_SHIELD/);
+  await assert.rejects(chain.sendTx(stranger, callback), /EVM Revert/);
+  assert.equal(await chain.callView(vault.address, vault.iface, 'frozen'), false);
+
+  chain.advanceTime(2n);
+  await chain.sendTx(proxy, callback);
+  assert.equal(await chain.callView(vault.address, vault.iface, 'frozen'), true);
+  assert.equal(await chain.callView(vault.address, vault.iface, 'lastThreatEventTimestamp'), timestamp + 2n);
+  assert.equal(await chain.callView(shield.address, shield.iface, 'getIncidentCount'), 1n);
+  assert.equal(await chain.getBalance(vault.address), 0n);
+  assert.equal(await readToken(vault.address), 0n);
+  assert.equal(await chain.getBalance(harbor), ethers.parseEther('1.5'));
+  assert.equal(await readToken(harbor), 300n);
+
+  for (const operation of [ethDeposit, ethWithdrawal, tokenDeposit, tokenWithdrawal]) {
+    await assert.rejects(chain.sendTx(owner, operation), /FLASH_SENTINEL_VAULT_FROZEN/);
+  }
+});
+
 function logToOmniRecord(chainId, log) {
   return {
     chainId: BigInt(chainId),
