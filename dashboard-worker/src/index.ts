@@ -220,8 +220,15 @@ async function rpcBatch(urlOrList: string | string[], calls: Array<{ method: str
       if (!res.ok) throw new Error(`RPC batch HTTP ${res.status}`);
       const arr: any = await res.json();
       if (!Array.isArray(arr)) throw new Error('Invalid batch response');
-      arr.sort((a, b) => a.id - b.id);
-      return arr.map((item) => item.result ?? null);
+      const results = new Map(arr.map((item) => [item.id, item]));
+      if (results.size !== payload.length || payload.some(({ id }) => !results.has(id))) {
+        throw new Error('Incomplete batch response');
+      }
+      return payload.map(({ id }) => {
+        const item = results.get(id);
+        if (item.error) throw new Error(item.error.message || 'RPC batch item failed');
+        return item.result ?? null;
+      });
     } catch (e) {
       lastErr = e;
     }
@@ -283,7 +290,12 @@ async function inspectProxy(chain: string, address: string) {
     { method: 'eth_getStorageAt', params: [address, OZ_LEGACY_ADMIN_SLOT, 'latest'] },
   ]);
 
-  const isContract = Boolean(code && code !== '0x' && code.length > 2);
+  if (!/^0x(?:[0-9a-f]{2})*$/i.test(code) ||
+      ![impl1967, admin1967, beacon1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
+    throw new Error('Incomplete RPC response for proxy inspection');
+  }
+
+  const isContract = code !== '0x';
   const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
   const beacon = slotToAddress(beacon1967);
   const proxyAdmin = slotToAddress(admin1967) || slotToAddress(adminOz);
@@ -298,7 +310,8 @@ async function inspectProxy(chain: string, address: string) {
   let adminType = 'None';
   if (proxyAdmin) {
     const adminCode = await rpcCall(meta.rpc, 'eth_getCode', [proxyAdmin, 'latest']);
-    adminType = adminCode && adminCode !== '0x' && adminCode.length > 2
+    if (!/^0x(?:[0-9a-f]{2})*$/i.test(adminCode)) throw new Error('Invalid RPC response for proxy admin code');
+    adminType = adminCode !== '0x'
       ? 'Smart Contract (ProxyAdmin / Multisig)'
       : 'EOA (Single Key — Critical Risk)';
   }
@@ -348,44 +361,47 @@ const BASE_MAINNET_DEFI_TARGETS = [
 ];
 
 async function scanBaseMainnetRadar() {
-  const calls: Array<{ method: string; params: unknown[] }> = [];
-  for (const t of BASE_MAINNET_DEFI_TARGETS) {
-    calls.push(
-      { method: 'eth_getCode', params: [t.address, 'latest'] },
-      { method: 'eth_getStorageAt', params: [t.address, EIP1967_IMPL_SLOT, 'latest'] },
-      { method: 'eth_getStorageAt', params: [t.address, EIP1967_ADMIN_SLOT, 'latest'] },
-      { method: 'eth_getStorageAt', params: [t.address, OZ_LEGACY_IMPL_SLOT, 'latest'] },
-      { method: 'eth_getStorageAt', params: [t.address, OZ_LEGACY_ADMIN_SLOT, 'latest'] }
-    );
-  }
-  const res = await rpcBatch(BASE_MAINNET_RPCS, calls);
-  const protocols = BASE_MAINNET_DEFI_TARGETS.map((t, i) => {
-    const code = res[i * 5];
-    const impl = slotToAddress(res[i * 5 + 1]) || slotToAddress(res[i * 5 + 3]);
-    const admin = slotToAddress(res[i * 5 + 2]) || slotToAddress(res[i * 5 + 4]);
-    const standard = slotToAddress(res[i * 5 + 1])
-      ? 'EIP-1967 Proxy'
-      : slotToAddress(res[i * 5 + 3])
-        ? 'OZ Legacy Proxy'
-        : 'Direct / Immutable';
-    const upgradeable = Boolean(impl);
-    const riskScore = upgradeable ? 72 : 18;
-    return {
-      name: t.name,
-      category: t.category,
-      address: t.address,
-      bytecodeBytes: code && code !== '0x' ? (code.length - 2) / 2 : 0,
-      upgradeable,
-      proxyStandard: standard,
-      implementation: impl,
-      proxyAdmin: admin,
-      takeoverRiskScore: riskScore,
-      recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
-    };
-  });
+  const protocols = await Promise.all(BASE_MAINNET_DEFI_TARGETS.map(async (target) => {
+    try {
+      const [code, impl1967, admin1967, implOz, adminOz] = await rpcBatch(BASE_MAINNET_RPCS, [
+        { method: 'eth_getCode', params: [target.address, 'latest'] },
+        ...[EIP1967_IMPL_SLOT, EIP1967_ADMIN_SLOT, OZ_LEGACY_IMPL_SLOT, OZ_LEGACY_ADMIN_SLOT]
+          .map((slot) => ({ method: 'eth_getStorageAt', params: [target.address, slot, 'latest'] })),
+      ]);
+      if (!/^0x(?:[0-9a-f]{2})+$/i.test(code) ||
+          ![impl1967, admin1967, implOz, adminOz].every((slot) => /^0x[0-9a-f]{64}$/i.test(slot))) {
+        throw new Error('Missing contract bytecode or proxy storage');
+      }
+
+      const implementation = slotToAddress(impl1967) || slotToAddress(implOz);
+      const upgradeable = Boolean(implementation);
+      return {
+        ...target,
+        bytecodeBytes: (code.length - 2) / 2,
+        upgradeable,
+        proxyStandard: slotToAddress(impl1967) ? 'EIP-1967 Proxy' : implementation ? 'OZ Legacy Proxy' : 'No known proxy slots',
+        implementation,
+        proxyAdmin: slotToAddress(admin1967) || slotToAddress(adminOz),
+        takeoverRiskScore: upgradeable ? 72 : 18,
+        recommendedShield: upgradeable ? 'EIP-1967 Upgraded + AdminChanged + RapidDrain' : 'LargeDrainDetected Circuit-Breaker',
+      };
+    } catch (error) {
+      return {
+        ...target,
+        bytecodeBytes: null,
+        upgradeable: null,
+        proxyStandard: 'Unverified',
+        implementation: null,
+        proxyAdmin: null,
+        takeoverRiskScore: null,
+        recommendedShield: null,
+        rpcError: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }));
   return {
     network: 'Base Mainnet (8453)',
-    rpcBatchSize: calls.length,
+    rpcBatchSize: 5,
     upgradeableCount: protocols.filter((p) => p.upgradeable).length,
     checkedAt: new Date().toISOString(),
     protocols,
@@ -464,7 +480,7 @@ async function getNetworkTelemetry() {
       vaultCurrentlyFrozen: frozenHex ? BigInt(frozenHex) !== 0n : null,
       safeHarborRescuedWei: hexToWeiString(safeBalHex),
       shieldGasReserveWei: hexToWeiString(shieldBalHex),
-      verifiedViaLiveRpc: Boolean(evalLogsHex && shieldIncHex),
+      verifiedViaLiveRpc: Boolean(evalLogsHex && shieldIncHex && ethShieldIncHex),
     },
     proof: LIVE_PROOF,
     timestamp: new Date().toISOString(),
@@ -474,7 +490,9 @@ async function getNetworkTelemetry() {
 async function readOnChainIncidents() {
   const shield = LIVE_PROOF.contracts.FlashSentinelShield;
   const countHex = await rpcCall(BASE_SEPOLIA_RPCS, 'eth_call', [{ to: shield, data: SEL_INCIDENT_COUNT }, 'latest']);
-  const count = Math.min(20, hexToDec(countHex) || 0);
+  const baseCount = hexToDec(countHex);
+  if (baseCount === null) throw new Error('Base Sepolia incident count unavailable');
+  const count = Math.min(20, baseCount);
   const calls = Array.from({ length: count }, (_, i) => ({
     method: 'eth_call',
     params: [{ to: shield, data: SEL_GET_INCIDENT + i.toString(16).padStart(64, '0') }, 'latest'],
@@ -486,39 +504,43 @@ async function readOnChainIncidents() {
     3: 'Rapid Liquidity Drain',
   };
   const decodeList = (arr: any[], network: string) =>
-    arr
-      .filter((h) => typeof h === 'string' && h.length >= 2 + 11 * 64)
-      .map((h, idx) => {
-        const hex = h.slice(2);
-        const w = (k: number) => hex.slice(k * 64, (k + 1) * 64);
-        const tType = parseInt(w(3), 16);
-        return {
-          index: idx,
-          network,
-          incidentId: '0x' + w(0),
-          vault: '0x' + w(1).slice(24),
-          safeHarbor: '0x' + w(2).slice(24),
-          threatType: tType,
-          threatLabel: typeNames[tType] || `Vector #${tType}`,
-          threatScore: parseInt(w(4), 16),
-          originTimestamp: parseInt(w(5), 16),
-          reactiveTimestamp: parseInt(w(6), 16),
-          callbackTimestamp: parseInt(w(7), 16),
-          endToEndSeconds: parseInt(w(8), 16),
-          evacuatedWei: BigInt('0x' + w(9)).toString(),
-          evidenceHash: '0x' + w(10),
-        };
-      });
+    arr.map((h, idx) => {
+      if (typeof h !== 'string' || h.length < 2 + 11 * 64 || !/^0x[0-9a-f]+$/i.test(h)) {
+        throw new Error(network + ' incident ' + idx + ' unavailable');
+      }
+      const hex = h.slice(2);
+      const w = (k: number) => hex.slice(k * 64, (k + 1) * 64);
+      const tType = parseInt(w(3), 16);
+      return {
+        index: idx,
+        network,
+        incidentId: '0x' + w(0),
+        vault: '0x' + w(1).slice(24),
+        safeHarbor: '0x' + w(2).slice(24),
+        threatType: tType,
+        threatLabel: typeNames[tType] || `Vector #${tType}`,
+        threatScore: parseInt(w(4), 16),
+        originTimestamp: parseInt(w(5), 16),
+        reactiveTimestamp: parseInt(w(6), 16),
+        callbackTimestamp: parseInt(w(7), 16),
+        endToEndSeconds: parseInt(w(8), 16),
+        evacuatedWei: BigInt('0x' + w(9)).toString(),
+        evidenceHash: '0x' + w(10),
+      };
+    });
 
   const incidents = decodeList(rawList, 'Base Sepolia (84532)');
 
   // Also read live Ethereum Sepolia L1 Cross-Chain Shield storage!
   const ethShield = LIVE_PROOF.crossChainProof?.contracts?.EthSepoliaShield;
   let ethIncidents: any[] = [];
+  let ethereumSepoliaError: string | null = null;
   if (ethShield) {
     try {
       const eCntHex = await rpcCall(ETH_SEPOLIA_RPCS, 'eth_call', [{ to: ethShield, data: SEL_INCIDENT_COUNT }, 'latest']);
-      const eCnt = Math.min(10, hexToDec(eCntHex) || 0);
+      const ethereumCount = hexToDec(eCntHex);
+      if (ethereumCount === null) throw new Error('Incident count unavailable');
+      const eCnt = Math.min(10, ethereumCount);
       if (eCnt > 0) {
         const eRaw = await rpcBatch(
           ETH_SEPOLIA_RPCS,
@@ -529,8 +551,8 @@ async function readOnChainIncidents() {
         );
         ethIncidents = decodeList(eRaw, 'Ethereum Sepolia (11155111 · L1 Cross-Chain)');
       }
-    } catch {
-      // non-fatal
+    } catch (error) {
+      ethereumSepoliaError = String(error);
     }
   }
 
@@ -539,6 +561,7 @@ async function readOnChainIncidents() {
     ethSepoliaShield: ethShield || null,
     count: incidents.length + ethIncidents.length,
     incidents: [...ethIncidents, ...incidents],
+    ethereumSepoliaError,
     readDirectlyFromEvmStorage: true,
   };
 }
@@ -633,6 +656,9 @@ async function verifyAllLiveProofs() {
 
 function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>): string {
   const s = telemetry.liveOnChainState;
+  const baseMitigated = s.shieldIncidentsMitigated;
+  const ethereumMitigated = telemetry.ethSepolia.crossChainIncidents;
+  const totalMitigated = baseMitigated === null || ethereumMitigated === null ? '—' : baseMitigated + ethereumMitigated;
   const xc = telemetry.proof.crossChainProof;
   const xExec = xc?.execution;
   const ds = telemetry.proof.dynamicSubscribeProof;
@@ -870,7 +896,7 @@ function renderHtml(telemetry: Awaited<ReturnType<typeof getNetworkTelemetry>>):
       <div class="stat-mini"><div class="k">Lasna evaluatedLogs</div><div class="val">${s.reactiveEvaluatedLogs ?? '—'}</div><div class="sub">FlashSentinelReactive</div></div>
       <div class="stat-mini"><div class="k">Omni Callbacks Fired</div><div class="val">${s.reactiveCallbacksRequested ?? '—'}</div><div class="sub">requestCallbackV_1_0</div></div>
       <div class="stat-mini"><div class="k">Benign Ignored (0 FP)</div><div class="val">${s.reactiveBenignIgnored ?? '—'}</div><div class="sub">Allowlist filter</div></div>
-      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${(s.shieldIncidentsMitigated ?? 0) + (telemetry.ethSepolia.crossChainIncidents ?? 0)}</div><div class="sub">Base (${s.shieldIncidentsMitigated ?? 0}) + Eth (${telemetry.ethSepolia.crossChainIncidents ?? 0})</div></div>
+      <div class="stat-mini"><div class="k">L2 + L1 Mitigated</div><div class="val">${totalMitigated}</div><div class="sub">Base (${baseMitigated ?? '—'}) + Eth (${ethereumMitigated ?? '—'})</div></div>
       <div class="stat-mini"><div class="k">Vault Circuit-Breaker</div><div class="val" style="color:${s.vaultCurrentlyFrozen ? '#ff4d6d' : '#00f5d4'}">${s.vaultCurrentlyFrozen === null ? '—' : s.vaultCurrentlyFrozen ? 'FROZEN' : 'ACTIVE'}</div><div class="sub">L2 &amp; L1 Protected</div></div>
       <div class="stat-mini"><div class="k">L1 SafeHarbor Rescued</div><div class="val">${telemetry.ethSepolia.l1SafeHarborRescuedWei ? (Number(telemetry.ethSepolia.l1SafeHarborRescuedWei) / 1e18).toFixed(4) + ' ETH' : '—'}</div><div class="sub">Base + Eth SafeHarbor</div></div>
     </div>
@@ -1125,8 +1151,10 @@ async function loadEvmIncidents() {
   const tb = document.getElementById('evmIncidentsBody');
   tb.innerHTML = '<tr><td colspan="6" style="color:#94a3b8">Reading FlashSentinelShield storage slots from Base Sepolia &amp; Ethereum Sepolia...</td></tr>';
   try {
-    const d = await (await fetch('/api/incidents')).json();
-    tb.innerHTML = (d.incidents || []).map((inc) =>
+    const response = await fetch('/api/incidents');
+    const d = await response.json();
+    if (!response.ok) throw new Error(d.error || 'Incident request failed');
+    tb.innerHTML = d.incidents.map((inc) =>
       '<tr>' +
         '<td><span class="badge ' + (inc.network.includes('11155111') ? 'ok' : 'warn') + '">' + inc.network + '</span></td>' +
         '<td><strong>' + inc.threatLabel + '</strong></td>' +
@@ -1136,8 +1164,14 @@ async function loadEvmIncidents() {
         '<td><code>' + inc.incidentId.slice(0, 14) + '…</code> · <code>' + inc.evidenceHash.slice(0, 12) + '…</code></td>' +
       '</tr>'
     ).join('');
+    if (d.ethereumSepoliaError) {
+      const status = tb.insertRow().insertCell();
+      status.colSpan = 6;
+      status.textContent = 'Ethereum Sepolia incident RPC error: ' + d.ethereumSepoliaError;
+    }
   } catch (e) {
-    tb.innerHTML = '<tr><td colspan="6">RPC Error: ' + String(e) + '</td></tr>';
+    tb.innerHTML = '<tr><td colspan="6"></td></tr>';
+    tb.querySelector('td').textContent = 'RPC Error: ' + String(e);
   }
 }
 document.getElementById('reloadIncidentsBtn').addEventListener('click', loadEvmIncidents);
@@ -1146,19 +1180,22 @@ loadEvmIncidents();
 async function loadMainnetRadar() {
   const tb = document.getElementById('mainnetRadarBody');
   try {
-    const d = await (await fetch('/api/mainnet-radar')).json();
-    tb.innerHTML = (d.protocols || []).map((p) =>
+    const response = await fetch('/api/mainnet-radar');
+    const d = await response.json();
+    if (!response.ok) throw new Error(d.error || 'Radar request failed');
+    tb.innerHTML = d.protocols.map((p) =>
       '<tr>' +
         '<td><strong>' + p.name + '</strong> <span class="sub">(' + p.category + ')</span></td>' +
-        '<td><span class="badge ' + (p.upgradeable ? 'warn' : 'ok') + '">' + p.proxyStandard + '</span></td>' +
-        '<td><code>' + (p.implementation ? p.implementation.slice(0, 10) + '…' + p.implementation.slice(-6) : 'Immutable') + '</code></td>' +
-        '<td><span class="badge ' + (p.takeoverRiskScore >= 70 ? 'crit' : 'ok') + '">' + p.takeoverRiskScore + '/100</span></td>' +
-        '<td style="font-size:12px;color:#cbd5e1">' + p.recommendedShield + '</td>' +
-        '<td><button class="chip" onclick="document.getElementById(\\'chain\\').value=\\'base\\';document.getElementById(\\'addr\\').value=\\'' + p.address + '\\';document.getElementById(\\'scanBtn\\').click();">Generate Policy</button></td>' +
+        '<td><span class="badge ' + (p.upgradeable === false ? 'ok' : 'warn') + '">' + p.proxyStandard + '</span></td>' +
+        '<td><code>' + (p.implementation ? p.implementation.slice(0, 10) + '…' + p.implementation.slice(-6) : '—') + '</code></td>' +
+        '<td><span class="badge ' + (p.takeoverRiskScore === null ? 'warn' : p.takeoverRiskScore >= 70 ? 'crit' : 'ok') + '">' + (p.takeoverRiskScore === null ? '—' : p.takeoverRiskScore + '/100') + '</span></td>' +
+        '<td style="font-size:12px;color:#cbd5e1">' + (p.recommendedShield ?? 'RPC verification unavailable') + '</td>' +
+        '<td>' + (p.upgradeable === null ? '—' : '<button class="chip" onclick="document.getElementById(\\'chain\\').value=\\'base\\';document.getElementById(\\'addr\\').value=\\'' + p.address + '\\';document.getElementById(\\'scanBtn\\').click();">Generate Policy</button>') + '</td>' +
       '</tr>'
     ).join('');
   } catch (e) {
-    tb.innerHTML = '<tr><td colspan="6">Radar RPC Error: ' + String(e) + '</td></tr>';
+    tb.innerHTML = '<tr><td colspan="6"></td></tr>';
+    tb.querySelector('td').textContent = 'Radar RPC Error: ' + String(e);
   }
 }
 document.getElementById('reloadRadarBtn').addEventListener('click', loadMainnetRadar);

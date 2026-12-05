@@ -28,6 +28,13 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
     address public override sentinelShield;
     bool public override frozen;
     uint64 public override lastThreatEventTimestamp;
+    address private immutable _sentinelSafeHarbor;
+
+    constructor(address shield_, address safeHarbor_) {
+        require(safeHarbor_ != address(0) && safeHarbor_ != address(this), "INVALID_SAFE_HARBOR");
+        _setSentinelShield(shield_);
+        _sentinelSafeHarbor = safeHarbor_;
+    }
 
     modifier onlySentinelShield() {
         require(msg.sender == sentinelShield, "ONLY_FLASH_SENTINEL_SHIELD");
@@ -35,8 +42,33 @@ abstract contract FlashSentinelProtected is IFlashSentinelGuard {
     }
 
     modifier whenSentinelActive() {
-        require(!frozen, "FLASH_SENTINEL_VAULT_FROZEN");
+        _requireSentinelActive();
         _;
+    }
+
+    modifier whenNotSentinelFrozen() {
+        _requireSentinelActive();
+        _;
+    }
+
+    function _requireSentinelActive() private view {
+        require(!frozen, "FLASH_SENTINEL_VAULT_FROZEN");
+    }
+
+    function emergencyFreezeAndEvacuate(
+        address payable safeHarbor,
+        bytes32 incidentId
+    ) external virtual override onlySentinelShield whenSentinelActive returns (uint256 evacuatedWei) {
+        require(safeHarbor == _sentinelSafeHarbor, "UNEXPECTED_SAFE_HARBOR");
+
+        frozen = true;
+        lastThreatEventTimestamp = uint64(block.timestamp);
+        evacuatedWei = address(this).balance;
+        if (evacuatedWei != 0) {
+            (bool sent, ) = safeHarbor.call{value: evacuatedWei}("");
+            require(sent, "EVACUATION_FAILED");
+        }
+        emit EmergencyFrozenAndEvacuated(incidentId, safeHarbor, evacuatedWei, lastThreatEventTimestamp);
     }
 
     function _setSentinelShield(address shield_) internal {

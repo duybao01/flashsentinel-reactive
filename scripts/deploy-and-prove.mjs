@@ -116,7 +116,9 @@ async function main() {
   const safeHarbor = process.env.SAFE_HARBOR_ADDRESS || ethers.Wallet.createRandom().address;
 
   let baseBal = await baseProvider.getBalance(baseWallet.address);
-  const ethBal = await ethProvider.getBalance(ethWallet.address).catch(() => 0n);
+  const ethBal = await ethProvider.getBalance(ethWallet.address).catch(() => {
+    throw new Error('Ethereum Sepolia deployer balance RPC failed');
+  });
   let lasnaBal = await lasnaProvider.getBalance(lasnaWallet.address);
   console.log(`Deployer: ${baseWallet.address}`);
   console.log(`SafeHarbor: ${safeHarbor}`);
