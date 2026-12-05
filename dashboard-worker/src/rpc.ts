@@ -40,7 +40,11 @@ const ETH_SEPOLIA_RPCS = [
   'https://ethereum-sepolia.publicnode.com',
   'https://ethereum-sepolia-rpc.publicnode.com',
 ];
-const ETH_MAINNET_RPC = 'https://ethereum-rpc.publicnode.com';
+const ETH_MAINNET_RPCS = [
+  'https://mainnet.gateway.tenderly.co',
+  'https://rpc.mevblocker.io',
+  'https://ethereum-rpc.publicnode.com',
+];
 const LASNA_RPC = 'https://lasna-rpc.rnk.dev/';
 
 const EIP1967_IMPL_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
@@ -103,16 +107,21 @@ function hexToWeiString(hex: unknown): string | null {
   }
 }
 
-function chainRpc(chain: string): { rpc: string | string[]; chainId: number; label: string; blockTimeMs: number } {
+function chainRpc(chain: string, configuredBaseRpc?: string) {
   switch (chain) {
     case 'base-sepolia':
       return { rpc: BASE_SEPOLIA_RPCS, chainId: 84532, label: 'Base Sepolia', blockTimeMs: 200 };
     case 'eth-sepolia':
       return { rpc: ETH_SEPOLIA_RPCS, chainId: 11155111, label: 'Ethereum Sepolia', blockTimeMs: 12000 };
     case 'ethereum':
-      return { rpc: ETH_MAINNET_RPC, chainId: 1, label: 'Ethereum Mainnet', blockTimeMs: 12000 };
+      return { rpc: ETH_MAINNET_RPCS, chainId: 1, label: 'Ethereum Mainnet', blockTimeMs: 12000 };
+    case 'base': {
+      const preferred = configuredBaseRpc?.trim();
+      const rpc = preferred ? [preferred, ...BASE_RADAR_RPCS.filter((url) => url !== preferred)] : BASE_RADAR_RPCS;
+      return { rpc, chainId: 8453, label: 'Base Mainnet', blockTimeMs: 200 };
+    }
     default:
-      return { rpc: BASE_MAINNET_RPCS, chainId: 8453, label: 'Base Mainnet', blockTimeMs: 200 };
+      return null;
   }
 }
 
@@ -122,7 +131,9 @@ function enrollmentNetwork(chain: string) {
     : null;
 }
 
-export async function inspectProxy(chain: string, address: string, safeHarborInput?: string | null) {
+export async function inspectProxy(chain: string, address: string, safeHarborInput?: string | null, configuredBaseRpc?: string) {
+  const meta = chainRpc(chain, configuredBaseRpc);
+  if (!meta) return { error: 'Invalid chain (expected base, base-sepolia, ethereum, or eth-sepolia)' };
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
     return { error: 'Invalid EVM address format (expected 0x + 40 hex chars)' };
   }
@@ -131,7 +142,6 @@ export async function inspectProxy(chain: string, address: string, safeHarborInp
     return { error: 'Invalid SafeHarbor address (expected nonzero 0x + 40 hex chars)' };
   }
 
-  const meta = chainRpc(chain);
   const [code, impl1967, admin1967, beacon1967, implOz, adminOz] = await rpcBatch(meta.rpc, [
     { method: 'eth_getCode', params: [address, 'latest'] },
     { method: 'eth_getStorageAt', params: [address, EIP1967_IMPL_SLOT, 'latest'] },
@@ -468,13 +478,25 @@ export async function readOnChainIncidents() {
   };
 }
 
-export async function verifyAllLiveProofs() {
+const EXPECTED_PROOF_HOPS = new Set([
+  'benign-allowlisted-upgrade:origin:base',
+  'benign-allowlisted-upgrade:reactive:lasna',
+  ...['malicious-proxy-upgrade', 'rogue-admin-takeover', 'rapid-liquidity-drain'].flatMap((id) =>
+    [`${id}:origin:base`, `${id}:reactive:lasna`, `${id}:callback:base`]),
+  'cross-chain-base-to-sepolia:origin:base',
+  'cross-chain-base-to-sepolia:reactive:lasna',
+  'cross-chain-base-to-sepolia:callback:eth',
+  ...['enroll-vault2:eth', 'auto-subscribe:lasna', 'origin-attack:eth', 'reactive-detect:lasna', 'evacuation-callback:eth']
+    .map((hop) => `dynamic-runtime-subscribe-vault2:${hop}`),
+]);
+
+export async function verifyAllLiveProofs(proof: typeof LIVE_PROOF = LIVE_PROOF) {
   const baseCalls: RpcCall[] = [];
   const lasnaCalls: RpcCall[] = [];
   const ethCalls: RpcCall[] = [];
   const mapping: Array<{ scenarioId: string; hop: string; chain: 'base' | 'lasna' | 'eth'; hash: string; idx: number }> = [];
 
-  for (const s of LIVE_PROOF.scenarios) {
+  for (const s of proof.scenarios) {
     if (s.originTxHash) {
       mapping.push({ scenarioId: s.id, hop: 'origin', chain: 'base', hash: s.originTxHash, idx: baseCalls.length });
       baseCalls.push({ method: 'eth_getTransactionReceipt', params: [s.originTxHash] });
@@ -489,7 +511,7 @@ export async function verifyAllLiveProofs() {
     }
   }
 
-  const xc = LIVE_PROOF.crossChainProof?.execution;
+  const xc = proof.crossChainProof?.execution;
   if (xc?.originTxHash) {
     mapping.push({ scenarioId: xc.id, hop: 'origin', chain: 'base', hash: xc.originTxHash, idx: baseCalls.length });
     baseCalls.push({ method: 'eth_getTransactionReceipt', params: [xc.originTxHash] });
@@ -503,7 +525,7 @@ export async function verifyAllLiveProofs() {
     }
   }
 
-  const dt = LIVE_PROOF.dynamicSubscribeProof?.transactions;
+  const dt = proof.dynamicSubscribeProof?.transactions;
   if (dt?.enrollVault2TxHash) {
     mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'enroll-vault2', chain: 'eth', hash: dt.enrollVault2TxHash, idx: ethCalls.length });
     ethCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.enrollVault2TxHash] });
@@ -523,6 +545,22 @@ export async function verifyAllLiveProofs() {
       mapping.push({ scenarioId: 'dynamic-runtime-subscribe-vault2', hop: 'evacuation-callback', chain: 'eth', hash: dt.ethSepoliaEvacuationCallbackTxHash, idx: ethCalls.length });
       ethCalls.push({ method: 'eth_getTransactionReceipt', params: [dt.ethSepoliaEvacuationCallbackTxHash] });
     }
+  }
+
+  const validHops = new Set(mapping.filter(({ hash }) => isStorageWord(hash))
+    .map(({ scenarioId, hop, chain }) => `${scenarioId}:${hop}:${chain}`));
+  const missingHops = [...EXPECTED_PROOF_HOPS].filter((hop) => !validHops.has(hop));
+  const uniqueReceipts = new Set(mapping.map(({ chain, hash }) => `${chain}:${String(hash).toLowerCase()}`));
+  if (missingHops.length || mapping.length !== EXPECTED_PROOF_HOPS.size || uniqueReceipts.size !== EXPECTED_PROOF_HOPS.size) {
+    return {
+      allConfirmed: false,
+      confirmedCount: 0,
+      totalChecked: 0,
+      expectedCount: EXPECTED_PROOF_HOPS.size,
+      missingHops,
+      checkedAt: new Date().toISOString(),
+      receipts: [],
+    };
   }
 
   const [baseReceipts, lasnaReceipts, ethReceipts] = await Promise.all([
@@ -557,7 +595,7 @@ export async function verifyAllLiveProofs() {
 
   const confirmedCount = verified.filter((v) => v.confirmed).length;
   return {
-    allConfirmed: confirmedCount === verified.length && verified.length > 0,
+    allConfirmed: confirmedCount === EXPECTED_PROOF_HOPS.size,
     confirmedCount,
     totalChecked: verified.length,
     checkedAt: new Date().toISOString(),

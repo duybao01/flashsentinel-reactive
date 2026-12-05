@@ -145,6 +145,9 @@ async function main() {
     await sleep(3000);
   }
 
+  if (!atkReactiveTxHash) throw new Error('Timed out waiting for the Lasna Vault #2 threat receipt');
+  if (!atkCallbackTxHash) throw new Error('Timed out waiting for the Ethereum Vault #2 callback receipt');
+
   console.log(`[6/7] Hardening DynamicShield cooldown to ${DEFAULT_COOLDOWN_SECONDS}s...`);
   const ethereumDynamicShieldCooldown = await hardenShieldCooldown(dynShield, dynShieldAddr, 11155111, DEFAULT_COOLDOWN_SECONDS);
 

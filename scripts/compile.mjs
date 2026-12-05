@@ -34,7 +34,20 @@ function findImports(importPath) {
   return { error: `Import not found: ${importPath}` };
 }
 
-export function compileAll() {
+function immutableNames(sources) {
+  const names = new Map();
+  function visit(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.nodeType === 'VariableDeclaration' && node.mutability === 'immutable') {
+      names.set(String(node.id), node.name);
+    }
+    Object.values(node).forEach(visit);
+  }
+  for (const source of Object.values(sources)) visit(source.ast);
+  return names;
+}
+
+export function compileAll({ writeArtifacts = true } = {}) {
   const input = {
     language: 'Solidity',
     sources: readContractSources(),
@@ -43,7 +56,8 @@ export function compileAll() {
       evmVersion: 'cancun',
       outputSelection: {
         '*': {
-          '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object'],
+          '': writeArtifacts ? [] : ['ast'],
+          '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object', 'evm.deployedBytecode.immutableReferences'],
         },
       },
     },
@@ -59,7 +73,8 @@ export function compileAll() {
     throw new Error(`Solidity compilation failed with ${fatal.length} error(s)`);
   }
 
-  fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  if (writeArtifacts) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const names = writeArtifacts ? null : immutableNames(output.sources);
   const compiled = {};
 
   for (const [sourceFile, contractMap] of Object.entries(output.contracts || {})) {
@@ -74,13 +89,19 @@ export function compileAll() {
         bytecode: '0x' + bytecode,
         deployedBytecode: '0x' + (data.evm?.deployedBytecode?.object || ''),
       };
-      fs.writeFileSync(
-        path.join(ARTIFACTS_DIR, `${name}.json`),
-        JSON.stringify(artifact, null, 2),
-        'utf8'
-      );
+      if (writeArtifacts) {
+        fs.writeFileSync(path.join(ARTIFACTS_DIR, `${name}.json`), JSON.stringify(artifact, null, 2), 'utf8');
+        console.log(`Compiled ${name} (${Math.floor(bytecode.length / 2)} bytes)`);
+      } else {
+        artifact.immutableReferences = Object.fromEntries(
+          Object.entries(data.evm.deployedBytecode.immutableReferences).map(([id, ranges]) => {
+            const immutable = names.get(id);
+            if (!immutable) throw new Error(`Missing compiler AST declaration for immutable ${id}`);
+            return [immutable, ranges];
+          }),
+        );
+      }
       compiled[name] = artifact;
-      console.log(`Compiled ${name} (${Math.floor(bytecode.length / 2)} bytes)`);
     }
   }
 

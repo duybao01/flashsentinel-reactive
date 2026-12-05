@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
+import { compileAll } from './compile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const proofPath = path.resolve(__dirname, '..', 'deployments', 'live-proof.json');
@@ -112,24 +113,38 @@ function countEmitterLogs(receipt, emitterAddress) {
 const t0 = Date.now();
 console.log('=== FlashSentinel Live 3-Network Deep On-Chain Verifier (Zero-Key) ===\n');
 
+const xc = proof.crossChainProof;
+const dynamic = proof.dynamicSubscribeProof;
+const dt = dynamic.transactions;
+const dc = dynamic.contracts;
+const base = proof.contracts;
+const eth = xc.contracts;
+const shieldValues = (provider, sender, registry) => ({ _SERVICE_PROVIDER: provider, _CALLBACK_SENDER: sender, registry });
+const reactiveValues = (originChainId, destinationChainId, registryAddress) => ({
+  _SERVICE_PROVIDER: OMNI_SYSTEM, originChainId, destinationChainId, registryAddress,
+});
+
 const contractChecks = [
-  ['MonitoredDeFiVault (Base Sepolia 84532)', BASE_RPCS, proof.contracts.MonitoredDeFiVault],
-  ['FlashSentinelRegistry (Base Sepolia 84532)', BASE_RPCS, proof.contracts.FlashSentinelRegistry],
-  ['FlashSentinelShield (Base Sepolia 84532)', BASE_RPCS, proof.contracts.FlashSentinelShield],
-  ['FlashSentinelReactive (Lasna Omni 5318007)', LASNA_RPCS, proof.contracts.FlashSentinelReactive],
-  ['CrossChainReactive (Lasna Omni 5318007)', LASNA_RPCS, proof.crossChainProof.contracts.LasnaCrossChainReactive],
-  ['L1 TreasuryVault (Eth Sepolia 11155111)', ETH_RPCS, proof.crossChainProof.contracts.EthSepoliaTreasuryVault],
-  ['L1 Registry (Eth Sepolia 11155111)', ETH_RPCS, proof.crossChainProof.contracts.EthSepoliaRegistry],
-  ['L1 Shield (Eth Sepolia 11155111)', ETH_RPCS, proof.crossChainProof.contracts.EthSepoliaShield],
-  ['DynamicReactive (Lasna Omni 5318007)', LASNA_RPCS, proof.dynamicSubscribeProof.contracts.LasnaDynamicReactive],
-  ['Vault #2 Post-Deploy (Eth 11155111)', ETH_RPCS, proof.dynamicSubscribeProof.contracts.EthSepoliaVault2],
-  ['DynamicShield (Eth Sepolia 11155111)', ETH_RPCS, proof.dynamicSubscribeProof.contracts.EthSepoliaDynamicShield],
+  ['Base Vault', BASE_RPCS, base.MonitoredDeFiVault, 'MonitoredDeFiVault'],
+  ['Base Registry', BASE_RPCS, base.FlashSentinelRegistry, 'FlashSentinelRegistry'],
+  ['Base Shield', BASE_RPCS, base.FlashSentinelShield, 'FlashSentinelShield',
+    shieldValues(proof.network.callbackProxy, base.FlashSentinelReactive, base.FlashSentinelRegistry)],
+  ['Base Reactive (Lasna)', LASNA_RPCS, base.FlashSentinelReactive, 'FlashSentinelReactive',
+    reactiveValues(proof.network.originChainId, proof.network.originChainId, base.FlashSentinelRegistry)],
+  ['Cross-chain Reactive (Lasna)', LASNA_RPCS, eth.LasnaCrossChainReactive, 'FlashSentinelReactive',
+    reactiveValues(xc.originChainId, xc.destinationChainId, base.FlashSentinelRegistry)],
+  ['Ethereum Treasury Vault', ETH_RPCS, eth.EthSepoliaTreasuryVault, 'MonitoredDeFiVault'],
+  ['Ethereum Registry', ETH_RPCS, eth.EthSepoliaRegistry, 'FlashSentinelRegistry'],
+  ['Ethereum Shield', ETH_RPCS, eth.EthSepoliaShield, 'FlashSentinelShield',
+    shieldValues(xc.ethSepoliaCallbackProxy, eth.LasnaCrossChainReactive, eth.EthSepoliaRegistry)],
+  ['Dynamic Reactive (Lasna)', LASNA_RPCS, dc.LasnaDynamicReactive, 'FlashSentinelReactive',
+    reactiveValues(dynamic.chainId, dynamic.chainId, eth.EthSepoliaRegistry)],
+  ['Ethereum Vault #2', ETH_RPCS, dc.EthSepoliaVault2, 'MonitoredDeFiVault'],
+  ['Ethereum Dynamic Shield', ETH_RPCS, dc.EthSepoliaDynamicShield, 'FlashSentinelShield',
+    shieldValues(xc.ethSepoliaCallbackProxy, dc.LasnaDynamicReactive, eth.EthSepoliaRegistry)],
 ];
 
-// Fetch all 11 deployed bytecodes + all 19 TX receipts/timestamps in parallel
-const xc = proof.crossChainProof;
-const dt = proof.dynamicSubscribeProof.transactions;
-const dc = proof.dynamicSubscribeProof.contracts;
+const compiled = compileAll({ writeArtifacts: false });
 
 const cooldownHardening = proof.cooldownHardening;
 assert.equal(cooldownHardening.cooldownSeconds, 5);
@@ -182,11 +197,23 @@ const [codes, scenarioTxs, xcTxs, dynTxs, cooldownChecks] = await Promise.all([
   })),
 ]);
 
-contractChecks.forEach(([name], idx) => {
+contractChecks.forEach(([name, , address, contractName, values = {}], idx) => {
   const code = codes[idx];
-  const bytes = code && code !== '0x' ? (code.length - 2) / 2 : 0;
-  assert.ok(bytes > 0, `Contract missing bytecode: ${name}`);
-  console.log(`  [PASS] ${name.padEnd(44)} ${bytes} bytes deployed`);
+  assert.match(code, /^0x(?:[0-9a-f]{2})+$/i, `Invalid deployed bytecode: ${name}`);
+  const { deployedBytecode, immutableReferences } = compiled[contractName];
+  const expected = ethers.getBytes(deployedBytecode);
+  assert.deepEqual(Object.keys(immutableReferences).sort(), Object.keys(values).sort(), `Unexpected immutables: ${name}`);
+
+  // Instantiate only solc's immutable placeholders, using the expected deployment config.
+  // The resulting hash covers every runtime byte, including compiler metadata.
+  for (const [key, ranges] of Object.entries(immutableReferences)) {
+    for (const { start, length } of ranges) {
+      expected.set(ethers.getBytes(ethers.toBeHex(values[key], length)), start);
+    }
+  }
+  const liveHash = ethers.keccak256(code);
+  assert.equal(liveHash, ethers.keccak256(expected), `HEAD runtime bytecode mismatch: ${name} at ${address}`);
+  console.log(`  [PASS] ${name.padEnd(27)} runtime Keccak-256 ${liveHash}`);
 });
 
 console.log('\nShield cooldown hardening (separate from the 19 scenario receipts):');
@@ -375,5 +402,5 @@ assert.equal(checkedReceipts, 19, 'Expected 19 scenario receipts');
 assert.equal(cooldownChecks.length, 3, 'Expected 3 shield cooldowns');
 const elapsedMs = Date.now() - t0;
 console.log(
-  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} contracts + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
+  `\nALL DEEP CHECKS PASSED in ${(elapsedMs / 1000).toFixed(2)}s: ${contractChecks.length}/${contractChecks.length} HEAD runtime bytecode parity + ${checkedReceipts}/${checkedReceipts} receipts status=0x1 + decoded logs, incident IDs, evacuated wei & block-timestamp deltas verified + 3/3 Shield cooldowns = 5!`
 );

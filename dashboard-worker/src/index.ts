@@ -13,14 +13,25 @@ export interface Env {
   BASE_MAINNET_RPC?: string;
 }
 
-const CORS_JSON = {
+const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': '*',
+};
+
+const CORS_JSON = {
+  ...CORS_HEADERS,
   'Content-Type': 'application/json; charset=utf-8',
 };
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
     const url = new URL(request.url);
+    if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
 
     if (url.pathname === '/api/status') {
       const { status } = await getNetworkTelemetry();
@@ -74,16 +85,20 @@ export default {
       }
     }
     if (url.pathname === '/api/inspect') {
-      const chain = url.searchParams.get('chain') || 'base';
+      const chain = url.searchParams.get('chain') ?? '';
       const address = url.searchParams.get('address') || '';
       const safeHarbor = url.searchParams.get('safeHarbor');
       try {
-        const payload = await inspectProxy(chain, address, safeHarbor);
+        const payload = await inspectProxy(chain, address, safeHarbor, env.BASE_MAINNET_RPC);
         const status = 'error' in payload ? 400 : 200;
         return new Response(JSON.stringify(payload, null, 2), { status, headers: CORS_JSON });
       } catch (err) {
         return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: CORS_JSON });
       }
+    }
+
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      return new Response(JSON.stringify({ error: 'API route not found' }), { status: 404, headers: CORS_JSON });
     }
 
     const telemetry = await getNetworkTelemetry();

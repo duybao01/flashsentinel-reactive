@@ -8,6 +8,11 @@ import {
 
 type TelemetryResult = Awaited<ReturnType<typeof getNetworkTelemetry>>;
 
+function proofTxLink(explorer: string, hash: string | null | undefined, previewLength = 12): string {
+  if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) return '—';
+  return `<a href="${explorer}/tx/${hash}" target="_blank" rel="noreferrer">${hash.slice(0, previewLength)}…</a>`;
+}
+
 export function renderHtml({ status: telemetry, dynamicVaultIncidents }: TelemetryResult): string {
   const s = telemetry.liveOnChainState;
   const baseMitigated = s.shieldIncidentsMitigated;
@@ -31,9 +36,9 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
   const dynSubRow = dsTx?.enrollVault2TxHash
     ? `<tr style="background:rgba(56,189,248,0.06)">
         <td><span class="badge ok" style="margin-right:6px">DYNAMIC SUB</span><strong>Post-Deployment Vault #2 (<code>SYSTEM.subscribe()</code> in <code>react()</code> → Sweep)</strong></td>
-        <td><a href="${ETH_EXPLORER}/tx/${dsTx.vault2AttackTxHash}" target="_blank" rel="noreferrer">${dsTx.vault2AttackTxHash.slice(0, 12)}…</a> <span class="sub">(Enroll: <a href="${ETH_EXPLORER}/tx/${dsTx.enrollVault2TxHash}" target="_blank" rel="noreferrer">${dsTx.enrollVault2TxHash.slice(0, 8)}…</a>)</span></td>
-        <td><a href="${LASNA_EXPLORER}/tx/${dsTx.lasnaDynamicSubscribeTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaDynamicSubscribeTxHash.slice(0, 10)}…</a> / <a href="${LASNA_EXPLORER}/tx/${dsTx.lasnaThreatDetectedTxHash}" target="_blank" rel="noreferrer">${dsTx.lasnaThreatDetectedTxHash.slice(0, 10)}…</a></td>
-        <td><a href="${ETH_EXPLORER}/tx/${dsTx.ethSepoliaEvacuationCallbackTxHash}" target="_blank" rel="noreferrer">${dsTx.ethSepoliaEvacuationCallbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span></td>
+        <td>${proofTxLink(ETH_EXPLORER, dsTx.vault2AttackTxHash)} <span class="sub">(Enroll: ${proofTxLink(ETH_EXPLORER, dsTx.enrollVault2TxHash, 8)})</span></td>
+        <td>${proofTxLink(LASNA_EXPLORER, dsTx.lasnaDynamicSubscribeTxHash, 10)} / ${proofTxLink(LASNA_EXPLORER, dsTx.lasnaThreatDetectedTxHash, 10)}</td>
+        <td>${proofTxLink(ETH_EXPLORER, dsTx.ethSepoliaEvacuationCallbackTxHash)} <span class="sub">(Eth L1)</span></td>
         <td><strong>${(Number(dsTx.evacuatedWei) / 1e18).toFixed(4)} ETH swept</strong> · ${dynamicSeconds}s Origin → Callback (${dynamicBlocks} L1 blk · ${dsTx.lasnaEnrollmentAdminTxCount} Lasna admin TXs)</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
@@ -42,9 +47,9 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
   const crossChainRow = dynSubRow + (xExec?.originTxHash
     ? `<tr style="background:rgba(0,245,212,0.06)">
         <td><span class="badge ok" style="margin-right:6px">3-CHAIN</span><strong>Base L2 (84532) Upgrade Signal → Eth L1 (11155111) Treasury Sweep</strong></td>
-        <td><a href="${BASE_EXPLORER}/tx/${xExec.originTxHash}" target="_blank" rel="noreferrer">${xExec.originTxHash.slice(0, 12)}…</a> <span class="sub">(Base)</span></td>
-        <td><a href="${LASNA_EXPLORER}/tx/${xExec.reactiveTxHash}" target="_blank" rel="noreferrer">${xExec.reactiveTxHash.slice(0, 12)}…</a></td>
-        <td><a href="${ETH_EXPLORER}/tx/${xExec.callbackTxHash}" target="_blank" rel="noreferrer">${xExec.callbackTxHash.slice(0, 12)}…</a> <span class="sub">(Eth L1)</span></td>
+        <td>${proofTxLink(BASE_EXPLORER, xExec.originTxHash)} <span class="sub">(Base)</span></td>
+        <td>${proofTxLink(LASNA_EXPLORER, xExec.reactiveTxHash)}</td>
+        <td>${proofTxLink(ETH_EXPLORER, xExec.callbackTxHash)} <span class="sub">(Eth L1)</span></td>
         <td><strong>${(Number(xExec.evacuatedWei) / 1e18).toFixed(4)} ETH swept</strong> · <strong>${xExec.endToEndSeconds}s Origin → Callback</strong> (${(xExec.wallClockLatencyMs / 1000).toFixed(2)}s wall-clock)</td>
         <td><span class="badge crit">100/100</span></td>
       </tr>`
@@ -52,10 +57,7 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
 
   const proofRows = crossChainRow + telemetry.proof.scenarios
     .map((sc) => {
-      const originLink = `${BASE_EXPLORER}/tx/${sc.originTxHash}`;
-      const reactiveLink = sc.reactiveTxHash ? `${LASNA_EXPLORER}/tx/${sc.reactiveTxHash}` : null;
       const cbHash = 'callbackTxHash' in sc ? sc.callbackTxHash : null;
-      const cbLink = cbHash ? `${BASE_EXPLORER}/tx/${cbHash}` : null;
       const callbackFiltered = 'callbackExpected' in sc && sc.callbackExpected === false;
       const e2e = 'endToEndSeconds' in sc ? sc.endToEndSeconds : null;
       const wallMs = 'wallClockLatencyMs' in sc ? sc.wallClockLatencyMs : null;
@@ -63,10 +65,10 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
       const score = 'threatScore' in sc ? sc.threatScore : null;
       return `<tr>
         <td><strong>${sc.label}</strong></td>
-        <td><a href="${originLink}" target="_blank" rel="noreferrer">${sc.originTxHash.slice(0, 12)}…</a></td>
-        <td>${reactiveLink ? `<a href="${reactiveLink}" target="_blank" rel="noreferrer">${sc.reactiveTxHash.slice(0, 12)}…</a>` : '—'}</td>
-        <td>${cbLink ? `<a href="${cbLink}" target="_blank" rel="noreferrer">${cbHash!.slice(0, 12)}…</a>` : callbackFiltered ? '<span class="badge ok">Allowlisted</span>' : '<span class="badge warn">Unverified</span>'}</td>
-        <td>${cbLink ? `<strong>${e2e == null ? 'Recorded' : `${e2e}s Origin → Callback`}</strong>${wallMs == null ? '' : ` · ${wallMs} ms wall`}${blkDelta == null ? '' : ` · ${blkDelta} blks`}` : callbackFiltered ? '<span class="badge ok">Filtered in react()</span>' : '—'}</td>
+        <td>${proofTxLink(BASE_EXPLORER, sc.originTxHash)}</td>
+        <td>${proofTxLink(LASNA_EXPLORER, sc.reactiveTxHash)}</td>
+        <td>${cbHash ? proofTxLink(BASE_EXPLORER, cbHash) : callbackFiltered ? '<span class="badge ok">Allowlisted</span>' : '<span class="badge warn">Unverified</span>'}</td>
+        <td>${cbHash ? `<strong>${e2e == null ? 'Recorded' : `${e2e}s Origin → Callback`}</strong>${wallMs == null ? '' : ` · ${wallMs} ms wall`}${blkDelta == null ? '' : ` · ${blkDelta} blks`}` : callbackFiltered ? '<span class="badge ok">Filtered in react()</span>' : '—'}</td>
         <td>${score != null ? `<span class="badge ${score === 0 ? 'ok' : 'crit'}">${score}/100</span>` : '—'}</td>
       </tr>`;
     })
@@ -78,6 +80,7 @@ export function renderHtml({ status: telemetry, dynamicVaultIncidents }: Telemet
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>FlashSentinel — Reactive Omni Verification Console</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300f5d4'/%3E%3Cpath d='M18 3 7 18h8l-1 11 11-15h-8z' fill='%23060a12'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg:#060a12; --surface:#0c1322; --line:#1b283f; --line-hi:#2a3e60;

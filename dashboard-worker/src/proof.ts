@@ -1,4 +1,4 @@
-import rawProof from '../../deployments/live-proof.json';
+import rawProof from '../../deployments/live-proof.json' with { type: 'json' };
 
 export const LIVE_PROOF = {
   deployed: true,

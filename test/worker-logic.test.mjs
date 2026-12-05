@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Interface, ZeroAddress } from 'ethers';
+import worker from '../dashboard-worker/src/index.ts';
+import { LIVE_PROOF } from '../dashboard-worker/src/proof.ts';
+import { verifyAllLiveProofs } from '../dashboard-worker/src/rpc.ts';
 import {
   encodeEnrollVaultCalldata,
   isValidSafeHarbor,
@@ -22,6 +25,59 @@ const calls = [
 ];
 const rpcResponse = (id, result) => ({ jsonrpc: '2.0', id, result });
 const responseUrl = (payload) => 'data:application/json,' + encodeURIComponent(JSON.stringify(payload));
+
+test('Worker rejects unsupported or absent inspection chains before contacting RPC', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected RPC call'));
+  for (const chain of ['invalidchain', '', null]) {
+    const url = new URL('https://worker.test/api/inspect');
+    url.searchParams.set('address', vault);
+    if (chain !== null) url.searchParams.set('chain', chain);
+    const response = await worker.fetch(new Request(url), {}, {});
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /^Invalid chain/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Worker returns JSON 404 and serves favicon 204 without contacting RPC', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected RPC call'));
+  const missing = await worker.fetch(new Request('https://worker.test/api/nonexistent'), {}, {});
+  assert.equal(missing.status, 404);
+  assert.match(missing.headers.get('content-type'), /^application\/json/);
+  assert.deepEqual(await missing.json(), { error: 'API route not found' });
+  const favicon = await worker.fetch(new Request('https://worker.test/favicon.ico'), {}, {});
+  assert.equal(favicon.status, 204);
+  assert.equal(await favicon.text(), '');
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Worker returns CORS preflight 204 without contacting RPC', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected RPC call'));
+  const request = new Request('https://worker.test/api/inspect', {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://judge.test', 'Access-Control-Request-Headers': 'x-audit' },
+  });
+  const response = await worker.fetch(request, {}, {});
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(response.headers.get('Access-Control-Allow-Methods'), 'GET, OPTIONS');
+  assert.equal(response.headers.get('Access-Control-Allow-Headers'), '*');
+  assert.equal(await response.text(), '');
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('missing cross-chain callback fails the expected 19-hop proof before contacting RPC', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected RPC call'));
+  const incomplete = structuredClone(LIVE_PROOF);
+  incomplete.crossChainProof.execution.callbackTxHash = null;
+
+  const result = await verifyAllLiveProofs(incomplete);
+  assert.equal(result.allConfirmed, false);
+  assert.equal(result.totalChecked, 0);
+  assert.equal(result.expectedCount, 19);
+  assert.deepEqual(result.missingHops, ['cross-chain-base-to-sepolia:callback:eth']);
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('enrollVault calldata matches the compiled Registry ABI', () => {
   const { abi } = JSON.parse(readFileSync(new URL('../artifacts/FlashSentinelRegistry.json', import.meta.url), 'utf8'));

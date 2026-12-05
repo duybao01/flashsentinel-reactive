@@ -114,6 +114,8 @@ async function main() {
     await sleep(1500);
   }
 
+  if (!reactiveTxHash) throw new Error('Timed out waiting for the Lasna cross-chain threat receipt');
+
   let cbTxHash = null;
   let cbBlockNumber = null;
   let onChainRec = null;
@@ -141,6 +143,8 @@ async function main() {
     }
     await sleep(3000);
   }
+
+  if (!cbTxHash) throw new Error('Timed out waiting for the Ethereum cross-chain callback receipt');
 
   console.log(`[7/8] Hardening Ethereum Sepolia Shield cooldown to ${DEFAULT_COOLDOWN_SECONDS}s...`);
   const ethereumShieldCooldown = await hardenShieldCooldown(ethShield, ethShieldAddr, 11155111, DEFAULT_COOLDOWN_SECONDS);
@@ -177,7 +181,7 @@ async function main() {
         callbackTxHash: cbTxHash,
         callbackBlockNumber: cbBlockNumber,
         wallClockLatencyMs: wallMs,
-        ...(onChainRec || {}),
+        ...onChainRec,
         ethVaultFrozen: await ethVault.frozen(),
         safeHarborSepoliaWei: (await ethProvider.getBalance(safeHarbor)).toString(),
       },
